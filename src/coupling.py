@@ -885,7 +885,7 @@ if RAD_ENGINE == 'radem':
 # re-binning every step 0.001 % rms. 0 = re-bin every step (default). radem only.
 RAD_REF_INTERP_H = int(os.environ.get('RAD_REF_INTERP_H', '0'))
 # radem heating guard [K/day] (0 = off) and whether to continue on a serial recompute (see the loop)
-RADEM_HR_GUARD = float(os.environ.get('RADEM_HR_GUARD', '100'))
+RADEM_HR_GUARD = float(os.environ.get('RADEM_HR_GUARD', '0'))
 RADEM_RETRY = os.environ.get('RADEM_RETRY', '0') == '1'
 # radem -> physics fallback [K/day] (0 = off): a call whose max|heating| exceeds it (or is non-finite) is replaced
 # for that step by the RRTMGP anomaly solve (exact; logged and counted). Physics in these runs stays below ~5 K/day.

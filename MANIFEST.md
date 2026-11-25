@@ -471,10 +471,10 @@ any directory. What they take from the cwd is the checkpoint they read
 - **Emulated CTM presets and their code (2026-11-25; `configs/cesm_ctm_emulated.env`, `jcm_ctm_emulated.env`,
   `jcm_emulated_m3.env`, `jcm_emulated_p2.env`).** New knobs: `EMU_CHEM_GAS` (module default `relax`, unchanged;
   the new presets set `nuc`), `EMU_CHEM_OHSUB` (default 0), `RADEM_PHYS_FALLBACK` (default 0 = off),
-  `RADEM_RETRY` (default 0) and `RADEM_HR_GUARD`. **`RADEM_HR_GUARD` defaults to 100 K/day, i.e. ON for every
-  `RAD_ENGINE=radem` preset, including the 2026-11-23 ones**: a radem call above it (or non-finite) is recomputed
-  serially and, unless `RADEM_RETRY=1` and the recompute passes, the run now stops instead of continuing on it
-  (four P2-met runs had one call return global garbage from a healthy state, not reproduced from the checkpoint).
+  `RADEM_RETRY` (default 0) and `RADEM_HR_GUARD` (default 0 = off, so the 2026-11-23 presets behave as before; the
+  new presets set 100): a radem call above it (or non-finite) is recomputed serially and, unless `RADEM_RETRY=1` and
+  the recompute passes, the run stops instead of continuing on it (four P2-met runs had one call return global
+  garbage from a healthy state, not reproduced from the checkpoint).
   `MET_SRC=emu` reads the analytic physics (`p20bt` | `al7h`) and the fixer / massfix recipe from the bundle's
   `model.json` `run` section (absent = P2@200's p20bt, fixer 1, massfix 1, unchanged) and refuses a bundle whose
   input layout differs. frames3d also carries the radiation's T column (`FRAME3D_TCOL`, default on, output-only).
