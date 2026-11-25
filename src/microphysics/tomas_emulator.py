@@ -437,6 +437,39 @@ EMU_PHYS_HSS = float(os.environ.get('EMU_PHYS_HSS', '0'))
 #   its small sign-stable number bias there (+0.1 %/step, measured one-step on the numerical CESM states) compounds:
 #   the 2-year CESM-met control had 3-7x the physics' number at 1-10 hPa by day 159. Default 0 = off.
 EMU_PHYS_PTOP = float(os.environ.get('EMU_PHYS_PTOP', '0'))
+# EMU_CHEM_OHSUB = 1 (2026-11-24): project_chem's gas relaxation stepped through the 12 OH intervals (see project_chem)
+EMU_CHEM_OHSUB = os.environ.get('EMU_CHEM_OHSUB', '0') == '1'
+# EMU_CHEM_GROW=1 (2026-11-24): restore the two-moment bounds after the chem deposit by MOVING particles, the way TOMAS's
+# mnfix does after condensation: a bin whose mean particle mass M/N left its bounds hands its whole (N, M) to the bin that
+# holds that mean mass. Number and sulfur both conserved exactly; no number is cut (NCLIP=1's M < N xk_lo branch) and no
+# particles are created (EMU_LOSTFIX). Replaces the EMU_CHEM_NCLIP bound restoration when on.
+EMU_CHEM_GROW = os.environ.get('EMU_CHEM_GROW', '0') == '1'
+# EMU_CHEM_GAS=net (2026-11-24): keep the NETWORK's end-of-step H2SO4 (capped at what exists) instead of the closed-form
+# production / sink relaxation; the aerosol still gets exactly avail - H2. The closed form was adopted (2026-10) for the
+# handoff network, whose gas was biased low; offline on held-out CESM-met d420 inj the ft1/cs_b student's raw gas is
+# -4..+2 % per class where the closed form is +29..+72 % (it ends the gas at the step-mean production steady state).
+EMU_CHEM_GAS = os.environ.get('EMU_CHEM_GAS', 'relax')
+# EMU_CHEM_GAS=switch: the closed form (with EMU_CHEM_OHSUB if set) except in cells where the NETWORK's number grows by more
+# than EMU_CHEM_GAS_NUC x in the step (nucleating plume cells), which take the network's gas: there nucleation is a gas sink
+# the closed form leaves out (d420 inj top-1 %-S cells: 2187 of 16000 carry 80 % of the closed form's +71 % gas excess,
+# physics N_out/N_in median 52, sink of the net output within 1 % of the physics').
+EMU_CHEM_GAS_NUC = float(os.environ.get('EMU_CHEM_GAS_NUC', '1.5'))
+# EMU_CHEM_GAS=nuc (2026-11-25, default off): the gas end-state TOMAS-fast itself produces. The physics steps the gas in
+# FAST_DT (360 s) inner steps, operator-split: SO2 oxidation adds the inner step's production, Dunne-Jbn nucleation takes
+# its exact closed-form uptake (tomas_jax.fast.nucleation), THEN condensation multiplies by exp(-CS dt). 'nuc' replays
+# exactly that sequence (60 inner steps, OH linearly interpolated from the 13 endpoints to the inner-step centres,
+# production rescaled to the exact step total so sulfur closure is unchanged, sink linear from the input to the network
+# output distribution). Why it fixes the closed form (dep2/falsify.py, cspath.py on held-out CESM-met d420 inj): replaying
+# the physics' OWN sink trajectory WITHOUT nucleation leaves S1 at +9 % (with nucleation +0.2 %), so most of the
+# relax/OHSUB excess (+82 % S1, +13 % N4, +4 % REST on cap_c0000) is not nucleation but the physics' splitting: with
+# CS*dt ~ 0.4 per inner step the split steady state is x e^-x/(1-e^-x) ~ 0.8 of the continuous P/CS the closed form uses.
+# Offline (ft1, RAND cells, 9 labelled CESM-met states inj/ctrl d60-d730): S1 gas sum +0.9..+3.0 %, per-cell median
+# |log| <= 0.052 (OHSUB 0.2-0.33, switch 0.15-0.23); N4 0..+1.3 % / <= 0.009; REST -0.6..0 % / <= 0.004. Coupled 2-day
+# d420 inj vs ab_phys (abruns/ab_nuc): global gas +0.06 % after 8 steps (switch +0.27), 36/62 hPa +0.1/+1.4 % (+6.8/+7.8).
+# Cost +~23 ms per 1.32M-cell call over OHSUB (dep2/timing.py). Number drift is unchanged by it (the student, see dep2/).
+# EMU_CHEM_GAS=split: the same replay without the nucleation uptake (diagnostic).
+EMU_FAST_DT = float(os.environ.get('FAST_DT', '360'))
+EMU_FAST_FN_SCALE = float(os.environ.get('FAST_FN_SCALE', '1.0'))
 EMU_PHYS_BURST = float(os.environ.get('EMU_PHYS_BURST', '0'))
 EMU_BURST_B1 = int(os.environ.get('EMU_BURST_B1', '3'))
 # ---- AGENT C (2026-11-09, runs/agentC_netonly_20261109): specialist networks behind the same router -------------------
@@ -635,7 +668,8 @@ def emulate_cells(Nk, Mk, H, S, T, P, RH, OH13, OHbar=None, raw_hook=None, model
         if k1 is None:   # perf: callers holding the full-grid k1 pass k1[act]: elementwise, same value, no per-shape jax retrace
             k1 = _to_torch(calc_k1_so2_oh(_to_jax(T.contiguous()), _to_jax(P.contiguous()), _to_jax(RH.contiguous())))
         if _ps: _ssync(); _t2 = time.perf_counter(); print(f"  [emu-prof]  k1: {_t2 - _t1:.3f}s", flush=True)
-        Nk2, Mk2, H2, S2 = project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P)
+        Nk2, Mk2, H2, S2 = project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P,
+                                        OH13=_to_torch(OH13) if (EMU_CHEM_OHSUB or EMU_CHEM_GAS in ('nuc', 'split')) else None, Nk=Nk)
         if _ps: _ssync(); print(f"  [emu-prof]  project_chem: {time.perf_counter() - _t2:.3f}s", flush=True)
     _ssync(); tt.append(time.time())                  # denorm + project
     emulate_cells.last_timing = dict(zip(('prep_norm', 'forward', 'denorm_project'), np.diff(tt)))
@@ -697,7 +731,42 @@ def cond_sink(Nk, Mk, T, P):
     return _to_torch(cs)[:n], _to_torch(sf)[:n]
 
 
-def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P):
+def _nuc_A(T):
+    """tomas_jax.fast.nucleation's gas-uptake coefficient: dG/dt = -A G^p (G kg/box), Dunne-2016 Jbn, cluster mass _MNUC."""
+    from tomas_jax.physics.nucleation import _MNUC, _PBN, _UBN, _VBN, _WBN
+    from tomas_jax.fast.config import AVOGADRO, MW_H2SO4, MW_SO4
+    conv = 1000.0 / MW_H2SO4 * AVOGADRO / C.BOXVOL
+    kbn = torch.exp(_UBN - torch.exp(_VBN * (T / 1000.0 - _WBN)))
+    return kbn * EMU_FAST_FN_SCALE * (1e-6 * conv) ** _PBN * _MNUC * C.BOXVOL * (MW_H2SO4 / MW_SO4), _PBN
+
+
+def gas_split(H, S, produced, k1, OH13, Nk, Mk, Nk2, Mk2, CS, T, P, nuc=True):
+    """EMU_CHEM_GAS=nuc|split: end-of-step H2SO4 [kg/box] the way TOMAS-fast steps it (see the knob comment).
+    OH13 (ncell, 13) endpoints; CS the sink of the (clipped) network output; the input sink is computed here."""
+    ns = int(round(C.DT_MICRO / EMU_FAST_DT)); dt = C.DT_MICRO / ns
+    t = (torch.arange(ns, device=H.device, dtype=torch.float64) + 0.5) / ns * (OH13.shape[1] - 1)
+    j = t.long().clamp(max=OH13.shape[1] - 2); w = (t - j)[None, :]
+    OHs = OH13[:, j] * (1.0 - w) + OH13[:, j + 1] * w                               # (ncell, ns) inner-step OH
+    cum = torch.cumsum(OHs, 1) * (k1 * dt)[:, None]
+    Sj = S[:, None] * torch.exp(-torch.cat([torch.zeros_like(cum[:, :1]), cum], 1))  # SO2 at the inner-step edges
+    pr = (Sj[:, :-1] - Sj[:, 1:]) * (_MW_H2SO4 / _MW_SO2)                         # kg H2SO4 made per inner step
+    tot = pr.sum(1)
+    pr = pr * torch.where(tot > 0.0, produced / tot.clamp(min=1e-300), torch.zeros_like(tot))[:, None]   # exact step total
+    CS0, _ = cond_sink(Nk, Mk, T, P)
+    if nuc:
+        A, p = _nuc_A(T)
+    G = H.clone()
+    for i in range(ns):
+        G = G + pr[:, i]
+        if nuc:
+            live = G > 1e-40
+            gn = (G.clamp(min=1e-40) ** (1.0 - p) + (p - 1.0) * A * dt) ** (1.0 / (1.0 - p))
+            G = torch.where(live, torch.minimum(gn, G), G)
+        G = G * torch.exp(-(CS0 + (CS - CS0) * ((i + 0.5) / ns)) * dt)
+    return G
+
+
+def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P, OH13=None, Nk=None):
     """EMU_PROJECT=chem (see above): exact SO2 decay; H2SO4 from the exact
     production / condensation-sink relaxation (the physics' own sink on the
     mean of the input and output distributions) instead of the network's
@@ -708,6 +777,7 @@ def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P):
     residual deposited by the physics' sink fraction, then the two-moment
     bounds are restored per EMU_CHEM_NCLIP (0 legacy mass re-clip, 1 conserving).
     Torch float64 on the device."""
+    H2net = H2
     S2 = S * torch.exp(-k1 * OHbar * C.DT_MICRO)
     produced = (S - S2) * (_MW_H2SO4 / _MW_SO2)                     # kg H2SO4 made in the step
     avail = H + produced
@@ -715,9 +785,35 @@ def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P):
     if _ps: _ssync(); _tc = time.perf_counter()
     CS, sf = cond_sink(Nk2, Mk2, T, P)
     if _ps: _ssync(); print(f"  [emu-prof]   cond_sink: {time.perf_counter() - _tc:.3f}s", flush=True)
-    hss = (produced / C.DT_MICRO) / CS.clamp(min=1e-30)
-    H2 = torch.where(CS > 0.0, hss + (H - hss) * torch.exp(-CS * C.DT_MICRO), avail)
-    H2 = torch.minimum(H2, avail)
+    if EMU_CHEM_GAS == 'net':
+        H2 = torch.minimum(H2, avail).clamp(min=0.0)
+    elif EMU_CHEM_GAS in ('nuc', 'split') and OH13 is not None:
+        H2 = torch.minimum(gas_split(H, S, produced, k1, OH13, Nk, Mk, Nk2, Mk2, CS, T, P, nuc=(EMU_CHEM_GAS == 'nuc')), avail)
+    elif EMU_CHEM_OHSUB and OH13 is not None:
+        # EMU_CHEM_OHSUB=1 (2026-11-24): the same production / sink relaxation stepped through the 12 half-hour OH
+        # intervals of the step (interval mean of the 13 endpoints) with exact SO2 decay per interval and the sink
+        # moving linearly from the input to the output distribution. The single 6-h exponential at the step-mean OH
+        # ends the gas at the MEAN production steady state; the physics ends near the diurnal OH at the step's end.
+        # Offline vs TOMAS-fast (held-out CESM-met d420 inj, ft1): top-4 %-N cells gas sum +45 -> +13 %, per-cell
+        # median |log| 0.218 -> 0.028; top-1 %-S cells per-cell 0.98 -> 0.28 (their sum stays ~+70 %: nucleation
+        # uptake, not in this budget). Sulfur closure unchanged: the aerosol still gets exactly avail - H2.
+        O13 = OH13.T                                                # emulate_cells passes (ncell, 13) -> (13, ncell)
+        O12 = 0.5 * (O13[:-1] + O13[1:]); dts = C.DT_MICRO / O12.shape[0]
+        CS0, _ = cond_sink(Nk, Mk, T, P)
+        Hc, Sc = H.clone(), S.clone()
+        for j in range(O12.shape[0]):
+            CSj = CS0 + (CS - CS0) * ((j + 0.5) / O12.shape[0])
+            Sn = Sc * torch.exp(-k1 * O12[j] * dts); pr = (Sc - Sn) * (_MW_H2SO4 / _MW_SO2) / dts
+            hs = pr / CSj.clamp(min=1e-30)
+            Hc = torch.where(CSj > 0.0, hs + (Hc - hs) * torch.exp(-CSj * dts), Hc + pr * dts); Sc = Sn
+        H2 = torch.minimum(Hc, avail)
+    else:
+        hss = (produced / C.DT_MICRO) / CS.clamp(min=1e-30)
+        H2 = torch.where(CS > 0.0, hss + (H - hss) * torch.exp(-CS * C.DT_MICRO), avail)
+        H2 = torch.minimum(H2, avail)
+    if EMU_CHEM_GAS == 'switch' and Nk is not None:
+        nuc = Nk2.sum(1) > EMU_CHEM_GAS_NUC * Nk.sum(1)
+        H2 = torch.where(nuc, torch.minimum(H2net, avail).clamp(min=0.0), H2)
     dM_target = (avail - H2) * (_MW_SO4 / _MW_H2SO4)                # kg SO4 the aerosol must gain (>= 0)
     resid = dM_target - (Mk2.sum(1) - Mk.sum(1))
     area = Nk2 * _DP2
@@ -733,7 +829,9 @@ def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P):
         Mk2 = torch.where((resid > 0.0)[:, None], Mk2 + resid.clamp(min=0.0)[:, None] * wgt, Mk2 * scale[:, None]).clamp(min=0.0)
     else:
         Mk2 = Mk2 + resid[:, None] * wgt
-    if EMU_CHEM_NCLIP == 1:                                         # conserving: number down where mass is short, mass redistributed where it is in excess
+    if EMU_CHEM_GROW:
+        Nk2, Mk2 = mnfix(Nk2, Mk2)
+    elif EMU_CHEM_NCLIP == 1:                                       # conserving: number down where mass is short, mass redistributed where it is in excess
         Nk2 = torch.where(Mk2 < Nk2 * _XK[:-1], Mk2 / _XK[:-1], Nk2)
         hi = Nk2 * _XK[1:]
         excess = (Mk2 - hi).clamp(min=0.0); Mk2 = Mk2 - excess; extra = excess.sum(1)
@@ -752,6 +850,23 @@ def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P):
                         chem_gain_ratio=float((Mk2.sum(1) - Mk.sum(1)).sum() / dM_target.sum().clamp(min=1e-300)),
                         chem_lost=float(lost.sum() / Mk.sum().clamp(min=1e-300)))
     return Nk2, Mk2, H2, S2
+
+
+def mnfix(Nk, Mk):
+    """TOMAS mnfix in torch: every bin whose mean mass M/N lies outside [xk_lo, xk_hi) moves its whole (N, M) to the
+    bin holding that mean (clamped to the grid ends). Mass-only bins (N ~ 0, M > 0) get N = M / bin mid mass first.
+    Iterated: a move can push a receiving bin's mean out of its own bounds (rare after one pass; 3 passes)."""
+    nb = Mk.shape[1]
+    Nk = torch.where((Nk <= 1e-30) & (Mk > 0.0), Mk / _MMID, Nk)
+    Mk = Mk.clamp(min=0.0)
+    for _ in range(3):
+        xbar = Mk / Nk.clamp(min=1e-300)
+        tgt = (torch.searchsorted(_XK.contiguous(), xbar.contiguous(), right=True) - 1).clamp(0, nb - 1)
+        tgt = torch.where(Nk > 0.0, tgt, torch.arange(nb, device=Nk.device).expand_as(tgt))
+        if bool((tgt == torch.arange(nb, device=Nk.device)).all()):
+            break
+        Nk = torch.zeros_like(Nk).scatter_add_(1, tgt, Nk); Mk = torch.zeros_like(Mk).scatter_add_(1, tgt, Mk)
+    return Nk, Mk
 
 
 def cell_scores(Nk, Mk, H, S, T, P, RH, OHbar):

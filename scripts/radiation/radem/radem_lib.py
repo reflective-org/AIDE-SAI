@@ -66,6 +66,34 @@ class MetT:
         return np.asarray(d._read3d(d.dT, 'T', hour_abs), np.float64)[d.band_pos]
 
 
+def use_frame_T(drv, z):
+    """Make drv read a frames3d frame's own radiation temperature column at its hour.
+
+    Frames written since 2026-11-23 carry T_rad_col (the full column the run's radiation read at
+    rad_hour_abs) and T_met_band (the met band T that overrides the band levels). Under MET_SRC=emu
+    that column came from the in-loop atmosphere and cannot be re-read from any archive, so labels on
+    such frames must take it from the frame. Returns the met band T (nzb, nlat, nlon) to use, or None
+    for an older frame (the caller then reads the preset's met). Any other hour reads as before.
+    Call with z=None to clear (states that are not frames)."""
+    if not hasattr(drv, '_read3d_orig'):
+        drv._read3d_orig = drv._read3d
+        drv._T_frame = None
+
+        def _rd(ds, var, t):
+            if var == 'T' and drv._T_frame is not None and t == drv._T_frame[0]:
+                return drv._T_frame[1].copy()
+            return drv._read3d_orig(ds, var, t)
+        drv._read3d = _rd
+    if z is None or 'T_rad_col' not in z.files:
+        drv._T_frame = None
+        return None
+    h = int(z['rad_hour_abs'])
+    if h != int(z['hour_abs']):
+        raise SystemExit(f'frame rad_hour_abs {h} != hour_abs {int(z["hour_abs"])}')
+    drv._T_frame = (h, np.asarray(z['T_rad_col'], np.float32))
+    return np.asarray(z['T_met_band'], np.float64)
+
+
 def increment(drv, hour, num, T_band, geom=None):
     """Physics aerosol increment of one call: sw, lw (nzb, nlat, nlon) K/day; swup, olr, aod (nlat, nlon).
     geom=None: the driver's own solar mode; otherwise a one-solve geometry (zen, fsun, alb) for labels."""

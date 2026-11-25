@@ -13,6 +13,8 @@ sai_continue.py --init-frames did with the saved frames); its first frame replac
 (concat_met.py). The default 1460:0,1464:1 is the 2-year AIDE met set: 2925 frames, 1997-01-01T06 .. 1999-01-02T06.
 --days N is the one-leg shortcut (4N steps, seed --seed).
 --fixer 0 / --massfix 0 switch those off (the reproduction needs both on).
+--fixer / --massfix default -1 = the bundle's model.json 'run' section (2026-11-24; absent = 1 / 1, P2's recipe;
+the AL7h70 bundle M3s500 says fixer 0, massfix 1 = how M3@500 was scored).
 """
 import argparse, os, sys, time, ctypes
 import numpy as np
@@ -20,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 ap = argparse.ArgumentParser()
 ap.add_argument("--bundle", required=True); ap.add_argument("--t0", default="1997-01-01T06"); ap.add_argument("--out", required=True)
 ap.add_argument("--segments", default=""); ap.add_argument("--days", type=int, default=0); ap.add_argument("--seed", type=int, default=0)
-ap.add_argument("--fixer", type=int, default=1); ap.add_argument("--massfix", type=int, default=1)
+ap.add_argument("--fixer", type=int, default=-1); ap.add_argument("--massfix", type=int, default=-1)
 ap.add_argument("--ic-ulp", type=int, default=0, help="TEST ONLY: nudge u of the IC by 1 float32 ulp at one cell (chaos twin)")
 ap.add_argument("--init-frames", default="", help="start from a saved emulator-grid frames dir (u/v/T/omega/ps_norm.npy, sai_run --save-frames), frames IDX-1, IDX; --t0 = the time of frame IDX")
 ap.add_argument("--init-idx", type=int, default=1460)
@@ -40,6 +42,9 @@ NF = 1 + sum(n for n, _ in segs)
 dev = "cuda"
 b = C.Bundle(a.bundle, dev)
 net = b.build_net(); phys = C.Physics(b)
+if a.fixer < 0: a.fixer = int(b.run.get("fixer", 1))
+if a.massfix < 0: a.massfix = int(b.run.get("massfix", 1))
+NAME = b.run.get("name", "P2@200")
 mean, std, ips, iu = b.mean, b.std, b.ips, b.iu
 WG = C.gauss_weights(dev)
 t0 = np.datetime64(a.t0, "h"); hour0 = hours_since_archive_t0(t0)
@@ -48,7 +53,7 @@ if a.fixer:
     from aide_atmos.fixer import DycoreTerms, Fixer
     terms = DycoreTerms(os.path.join(a.bundle, "fixer_dycore.npz"), os.path.join(a.bundle, "fixer_dycore.json"), b.force_npz)
     FIX = Fixer(dev, b.FN, mean, std, np.load(b.coeff), terms, latsm=4, levsm=2)
-prov = (f"aide_atmos/atmos_rollout.py: P2@200 free run, HL (hlr_p), massfix {a.massfix}, u-fixer {a.fixer} (latsm 4, levsm 2), "
+prov = (f"aide_atmos/atmos_rollout.py: {NAME} free run, physics {b.physics}, HL (hlr_p), massfix {a.massfix}, u-fixer {a.fixer} (latsm 4, levsm 2), "
         f"legs {segs} (steps:seed), IC {a.t0}; bundle {os.path.abspath(a.bundle)}")
 W = MetWriter(a.out, NF, b, t0, hour0, prov, extra_meta=dict(segments=[list(s) for s in segs], torch=torch.__version__))
 dump = {int(i) for i in a.dump_emu.split(",")} if a.dump_emu else set()

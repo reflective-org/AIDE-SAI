@@ -22,6 +22,9 @@ ap.add_argument('--dt-max', type=float, default=6.0); ap.add_argument('--dt-min'
 ap.add_argument('--log-amp', action='store_true', help='amplitudes log-uniform [dt-min, dt-max]')
 ap.add_argument('--own-dirs', nargs='*', default=[], help='frames3d dirs: whole globes at their own hour with their own dT_rad')
 ap.add_argument('--p-own', type=float, default=0.6); ap.add_argument('--holdout', default='')
+ap.add_argument('--dt-max-frame', type=float, default=0.0,
+                help='never use a --dt-run / --own-dirs frame whose max|dT_rad| exceeds this (K; 0 = no limit): '
+                     'frames of a run whose radiation emulator diverged (counted and printed, not altered)')
 ap.add_argument('--keep-dt', action='store_true', help='keep columns with max|dT| > 0.01 K first (on-policy globes are mostly dT ~ 0)')
 ap.add_argument('--p-shape', type=float, default=0.5); ap.add_argument('--p-smooth', type=float, default=0.4)
 args = ap.parse_args()
@@ -37,6 +40,9 @@ a, b = (int(x) for x in args.steps.split(':'))
 shapes = []
 for f in [x for d_ in args.dt_run for x in sorted(glob.glob(os.path.join(d_, 'step_*.npz')))[20::10]]:
     d = np.load(f)['dT_rad'].reshape(nzb, -1)
+    if args.dt_max_frame > 0 and not (np.abs(d).max() <= args.dt_max_frame):
+        print(f'  shapes: skip {f}: max|dT_rad| {np.abs(d).max():.3g} K', flush=True)
+        continue
     pk = np.abs(d).max(0); idx = np.nonzero(pk > 0.005)[0]
     if idx.size:
         sel = rng.choice(idx, min(4000, idx.size), replace=False)
@@ -58,11 +64,15 @@ for g in range(args.start, args.n_globes):
     for _try in range(1000):
         if own:
             st = int(rng.integers(len(OWN))); zf = np.load(OWN[st]); hour = int(zf['hour_abs'])
+            if args.dt_max_frame > 0 and not (np.abs(zf['dT_rad']).max() <= args.dt_max_frame):
+                print(f'  own: skip {OWN[st]}: max|dT_rad| {np.abs(zf["dT_rad"]).max():.3g} K', flush=True)
+                continue
+            Tmb = L.use_frame_T(drv, zf)
         else:
-            st = int(rng.integers(a, b)); hour = C.H0 + 6 * (st + 1)
+            st = int(rng.integers(a, b)); hour = C.H0 + 6 * (st + 1); Tmb = L.use_frame_T(drv, None)
         if not HOLD or not (HOLD[0] <= day_of_month(hour) <= HOLD[1]):
             break
-    T = met(hour)
+    T = met(hour) if Tmb is None else Tmb
     r = rng.random(ncol)
     amp = (np.exp(rng.uniform(np.log(args.dt_min), np.log(args.dt_max), ncol)) if args.log_amp
            else rng.uniform(0, args.dt_max, ncol))

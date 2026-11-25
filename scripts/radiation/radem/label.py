@@ -43,6 +43,9 @@ ap.add_argument('--p-one', type=float, default=0.3); ap.add_argument('--p-zero',
 ap.add_argument('--p-tpert', type=float, default=0.5); ap.add_argument('--t-amp', type=float, default=4.0)
 ap.add_argument('--p-node', type=float, default=0.6); ap.add_argument('--mu-min', type=float, default=0.005)
 ap.add_argument('--no-aug', action='store_true', help='states as they are, real node mu (validation)')
+ap.add_argument('--dt-max-frame', type=float, default=0.0,
+                help='dirdt: never draw a frame whose max|dT_rad| exceeds this (K; 0 = no limit): frames of a run whose '
+                     'radiation emulator diverged carry unphysical dT (counted and printed, not altered)')
 args = ap.parse_args()
 os.makedirs(args.out, exist_ok=True)
 rng = np.random.default_rng(args.seed * 100003 + args.start)
@@ -85,23 +88,28 @@ for g in range(args.start, args.n_globes):
     run = runs[int(rng.integers(len(runs)))]
     for _try in range(1000):
         if run.startswith('state='):
-            st = int(rng.integers(a, b)); hour = C.H0 + 6 * (st + 1)
+            st = int(rng.integers(a, b)); hour = C.H0 + 6 * (st + 1); Tmb = L.use_frame_T(drv, None)
             if run not in STATES:
                 STATES[run] = np.asarray(np.load(run.split('=', 1)[1])['num'], np.float32)
             num0 = STATES[run]; dT0 = None
         elif run == 'mam4':
             st = int(rng.integers(a, b)); hour = C.H0 + 6 * (st + 1)
             num0 = np.asarray(C.bin_mam4(ds_mam, hour - C.H0, klevs)[0], np.float32); dT0 = None
+            Tmb = L.use_frame_T(drv, None)
         else:
             kind_, d_ = run.split('=', 1)
             fs_ = DIRFILES.setdefault(d_, sorted(glob.glob(os.path.join(d_, 'step_*.npz'))))
             st = int(rng.integers(len(fs_))); z_ = np.load(fs_[st])
             num0 = np.asarray(z_['num'], np.float32); hour = int(z_['hour_abs'])
             dT0 = np.asarray(z_['dT_rad'], np.float64) if kind_ == 'dirdt' else None
+            if dT0 is not None and args.dt_max_frame > 0 and not (np.abs(dT0).max() <= args.dt_max_frame):
+                print(f'  skip {fs_[st]}: max|dT_rad| {np.abs(dT0).max():.3g} K > --dt-max-frame', flush=True)
+                continue
+            Tmb = L.use_frame_T(drv, z_)              # the run's own T column when the frame carries it
         dm = day_of_month(hour)
         if (not HOLD or not (HOLD[0] <= dm <= HOLD[1])) and (not ONLY or ONLY[0] <= dm <= ONLY[1]):
             break
-    Tb = met(hour) + (dT0 if dT0 is not None else 0.0)
+    Tb = (met(hour) if Tmb is None else Tmb) + (dT0 if dT0 is not None else 0.0)
     # ---- augmentation ----
     if args.no_aug:
         s_col = np.ones((nlat, nlon), np.float32); tamp = 0.0

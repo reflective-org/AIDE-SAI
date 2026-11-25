@@ -884,6 +884,12 @@ if RAD_ENGINE == 'radem':
 # is a day-of-year-interpolated monthly climatology; measured interpolation error vs
 # re-binning every step 0.001 % rms. 0 = re-bin every step (default). radem only.
 RAD_REF_INTERP_H = int(os.environ.get('RAD_REF_INTERP_H', '0'))
+# radem heating guard [K/day] (0 = off) and whether to continue on a serial recompute (see the loop)
+RADEM_HR_GUARD = float(os.environ.get('RADEM_HR_GUARD', '100'))
+RADEM_RETRY = os.environ.get('RADEM_RETRY', '0') == '1'
+# radem -> physics fallback [K/day] (0 = off): a call whose max|heating| exceeds it (or is non-finite) is replaced
+# for that step by the RRTMGP anomaly solve (exact; logged and counted). Physics in these runs stays below ~5 K/day.
+RADEM_PHYS_FALLBACK = float(os.environ.get('RADEM_PHYS_FALLBACK', '0'))
 if RAD_REF_INTERP_H and RAD_ENGINE != 'radem':
     raise SystemExit('RAD_REF_INTERP_H is implemented for RAD_ENGINE=radem only')
 # ARF_toa is an INSTANTANEOUS TOA flux difference at the radiation call's own
@@ -945,6 +951,9 @@ FRAME3D = os.environ.get('FRAME3D', '0') != '0'
 # rotates the snapshot through all four 6 h UTC times, so a mean over the
 # snapshots samples the diurnal cycle evenly; 21 steps = 5.25 days, ~33 GB/yr.
 FRAME3D_EVERY = max(1, int(os.environ.get('FRAME3D_EVERY', '1')))
+# FRAME3D_TCOL=1 (2026-11-23): frames3d also carries the radiation's temperature column (T_rad_col,
+# T_met_band at rad_hour_abs). Output-only; on by default (the radiation-emulator labels need it).
+FRAME3D_TCOL = os.environ.get('FRAME3D_TCOL', '1') != '0'
 if FRAME_LEVELS not in ('probe', 'all'):
     raise SystemExit(f"FRAME_LEVELS={FRAME_LEVELS!r} is not valid: "
                      "use 'probe' (single PROBE_HPA level) or 'all' "
@@ -2957,6 +2966,8 @@ def main():
             r['wtop'] = aer_fill(it1_, lev_top)
             r['wbot'] = aer_fill(it1_, lev_bot)
         return r
+    _radem_retries = 0
+    _radem_fallbacks = 0
     for s in range(s_start, N_STEPS):
         _tstep0 = time.perf_counter()
         it0 = s * STEP_HOURS; it1 = (s + 1) * STEP_HOURS   # hourly time indices
@@ -3359,6 +3370,58 @@ def main():
                     # a non-finite emulator output must not run on silently: with RAD_T_FEEDBACK=1 it would
                     # poison the microphysics; with 0 every radiation output (dT_rad, hr, ARF, frames) from
                     # here on (2026-11-23: one P2-met control went NaN at day 519, aerosol unaffected)
+                    # 2026-11-23: four P2-met runs had ONE call return global garbage from a healthy state
+                    # (dT_rms 0.02 -> 69 K, ARF -5600 W/m2 in a control at AOD 0.004; a JCM INC_ref NaN in
+                    # all cells) at a different step each run, not reproduced from the checkpoint. A call
+                    # that is non-finite or above RADEM_HR_GUARD K/day is recomputed serially here and both
+                    # are printed per term: a recompute that differs is a transient, not the emulator.
+                    # The run then stops, unless RADEM_RETRY=1 (continue on the recompute, counted in the log).
+                    _phys_fb = None
+                    _hrmax0 = float(jnp.nanmax(jnp.abs(hr_anom))) * 86400.0
+                    if RADEM_PHYS_FALLBACK and (not np.isfinite(_hrmax0) or _hrmax0 > RADEM_PHYS_FALLBACK
+                                                or not bool(jnp.isfinite(hr_anom).all())):
+                        _nbad = int((np.abs(np.asarray(hr_anom)) * 86400.0 > RADEM_PHYS_FALLBACK).sum())
+                        _kw = {} if RAD_T_FEEDBACK else dict(optics_at_met=True)
+                        hr_anom, _d1p, _d0p = rad.heating_anomaly(H0 + it1, aer_to_bins(num, mas)[0], jnp.asarray(num_ref),
+                                                                  _dTn, T_band=T_b, **_kw)
+                        _phys_fb = (_d1p, _d0p); _radem_fallbacks += 1
+                        print(f'  RADEM_FALLBACK step {s} hour {H0 + it1}: radem max|hr| {_hrmax0:.4g} K/day in {_nbad} cells > '
+                              f'{RADEM_PHYS_FALLBACK}; this step uses the RRTMGP solve (max|hr| '
+                              f'{float(jnp.nanmax(jnp.abs(hr_anom))) * 86400.0:.4g} K/day); fallback #{_radem_fallbacks} this run', flush=True)
+                    _hrmax = float(jnp.nanmax(jnp.abs(hr_anom))) * 86400.0
+                    if RADEM_HR_GUARD and (not np.isfinite(_hrmax) or _hrmax > RADEM_HR_GUARD
+                                           or not bool(jnp.isfinite(hr_anom).all())):
+                        _T2 = np.asarray(temp(it1), np.float64)
+                        _nr2 = jnp.asarray(ref_interp(it1) if RAD_REF_INTERP_H else aer_fill_rad(it1, klevs)[0])
+                        _pl2 = radem.planck(H0 + it1, _T2, _dTn)
+                        _e02 = radem.increment(H0 + it1, _nr2, _T2)
+                        _w2 = radem.prep_wt(H0 + it1, _T2 + _dTn if RAD_T_FEEDBACK else _T2)
+                        _e12 = radem.increment(H0 + it1, aer_to_bins(num, mas)[0], _T2 + _dTn, wwt=_w2)
+                        _st = lambda a: (f'max|.| {float(np.nanmax(np.abs(np.asarray(a)))):.4g} '
+                                         f'nonfinite {int((~np.isfinite(np.asarray(a))).sum())}')
+                        _df = lambda a, b: float(np.nanmax(np.abs(np.asarray(a, np.float64) - np.asarray(b, np.float64))))
+                        print(f'  RADEM_GUARD step {s} hour {H0 + it1}: max|hr| {_hrmax:.4g} K/day > {RADEM_HR_GUARD} '
+                              f'(prefetched={_rad_fut is not None}). first call vs serial recompute, per term [K/day]:\n'
+                              f'    T_band   max|diff| {_df(T_b, _T2):.3g}\n'
+                              f'    num_ref  max|diff| {_df(num_ref, _nr2):.3g} (first {_st(num_ref)})\n'
+                              f'    INC_ref  first {_st(e0["sw"] + e0["lw"])} | recompute {_st(_e02["sw"] + _e02["lw"])} | max|diff| {_df(e0["sw"] + e0["lw"], _e02["sw"] + _e02["lw"])}\n'
+                              f'    P        first {_st(pl_["sw"] + pl_["lw"])} | recompute {_st(_pl2["sw"] + _pl2["lw"])} | max|diff| {_df(pl_["sw"] + pl_["lw"], _pl2["sw"] + _pl2["lw"])}\n'
+                              f'    INC_ev   first {_st(e1["sw"] + e1["lw"])} | recompute {_st(_e12["sw"] + _e12["lw"])} | max|diff| {_df(e1["sw"] + e1["lw"], _e12["sw"] + _e12["lw"])}',
+                              flush=True)
+                        _hr2 = jnp.asarray((_e12['sw'] + _e12['lw'] + _pl2['sw'] + _pl2['lw'] - _e02['sw'] - _e02['lw'])
+                                           / 86400.0, jnp.float64)
+                        _hr2max = float(jnp.nanmax(jnp.abs(_hr2))) * 86400.0
+                        if RADEM_RETRY and np.isfinite(_hr2max) and _hr2max <= RADEM_HR_GUARD \
+                                and bool(jnp.isfinite(_hr2).all()):
+                            _radem_retries += 1
+                            print(f'  RADEM_GUARD step {s}: recompute max|hr| {_hr2max:.4g} K/day; RADEM_RETRY=1 -> '
+                                  f'continuing on the recompute (retry #{_radem_retries} this run)', flush=True)
+                            hr_anom, e1, e0, pl_, num_ref, T_b = _hr2, _e12, _e02, _pl2, _nr2, _T2
+                        else:
+                            raise SystemExit(f'RAD_ENGINE=radem: heating guard at step {s} (hour {H0 + it1}): first '
+                                             f'max|hr| {_hrmax:.4g}, serial recompute {_hr2max:.4g} K/day '
+                                             f'(RADEM_RETRY={int(RADEM_RETRY)}); see RADEM_GUARD lines above. The '
+                                             f'state checkpoint before it is intact.')
                     if not bool(jnp.isfinite(hr_anom).all()):
                         _bad = np.argwhere(~np.isfinite(np.asarray(hr_anom)))
                         _parts = {n_: int((~np.isfinite(np.asarray(v_))).sum()) for n_, v_ in
@@ -3375,6 +3438,8 @@ def main():
                     drad1 = {'sw_dn_toa': _z0, 'sw_up_toa': e1['swup'] + pl_['swup'],
                              'olr': e1['olr'] + pl_['olr'], 'aod550': e1['aod']}
                     drad0 = {'sw_dn_toa': _z0, 'sw_up_toa': e0['swup'], 'olr': e0['olr'], 'aod550': e0['aod']}
+                    if _phys_fb is not None:
+                        drad1, drad0 = _phys_fb
                 else:
                     if T_met_band is None and rad.ref_ready(H0 + it1):
                         num_ref = None
@@ -3675,6 +3740,14 @@ def main():
                 if RAD_MODE == 'anomaly':
                     _f3['toa_arf'] = ((np.asarray(drad0['sw_up_toa'], np.float32) + np.asarray(drad0['olr'], np.float32))
                                       - (_d1['sw_up_toa'] + _d1['olr']))
+            if rad is not None and FRAME3D_TCOL:
+                # (2026-11-23, output-only) the temperature the radiation call of this step read: its full
+                # column at hour H0+it1 (CESM archive, or the in-loop emulator's frame under MET_SRC=emu,
+                # which a later reader cannot re-open) and the met band T that overrides the band levels;
+                # radiation-emulator labels on these states then see exactly the run's input
+                _f3['T_rad_col'] = np.asarray(rad._read3d(rad.dT, 'T', H0 + it1), np.float32)
+                _f3['T_met_band'] = np.asarray(temp(it1), np.float32)
+                _f3['rad_hour_abs'] = np.int64(H0 + it1)
             os.makedirs('frames3d', exist_ok=True)
             savez_atomic(f'frames3d/step_{s:04d}.npz', **_f3)
             del _n3, _m3, _dw3, _f3

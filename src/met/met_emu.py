@@ -29,6 +29,12 @@ and reaches the winds. Off by default: the shipped benchmark is one-way, like
 every other linking. (Emulator response to imposed heating NOT validated
 against the JCM dycore.)
 
+Which emulator (2026-11-24). The bundle's model.json 'run' section selects the analytic physics (physics
+'p20bt' | 'al7h', coeff_file) and the recipe it was scored with (fixer, massfix); a bundle without it is P2@200
+(p20bt, fixer 1, massfix 1). bundle_M3s500 (AL7h70-trained M3@500, /data/AIDE-SAI-link-perf/atmos_port_al) =
+al7h physics, NO u-fixer, massfix 1, IC 1996-01-01T00 (H0 0, the jcm_numerical start). aide_atmos.core refuses a
+bundle whose input layout is not the one it implements.
+
 Limits. One IC per bundle (P2s200: 1997-01-01T06 = model hour 8766), so H0
 must be that hour. The atmosphere state is not checkpointed: on a RESUME the
 emulator is re-integrated from the IC to the restart frame (deterministic on
@@ -72,7 +78,7 @@ class EmuMet:
         with _x32():
             self._init(*a, **k)
 
-    def _init(self, bundle, h0, nframe, seed=0, fixer=1, massfix=1, keep=8, feedback=False, native=None):
+    def _init(self, bundle, h0, nframe, seed=0, fixer=None, massfix=None, keep=8, feedback=False, native=None):
         """native=None: regrid to the f09 band + CESM radiation column (MetWriter, from the bundle's
         cesm_grid.npz). native=dict(hyam, hybm, P0, lat, lon, p_lo_hpa, p_hi_hpa) (the JCM grid, top-first
         hybrid coefficients of the run's climatology): the emulator's OWN grid -- P2's T63 Gaussian L95 is
@@ -99,6 +105,10 @@ class EmuMet:
             raise SystemExit('met_emu: torch sees no GPU')
         b = Cm.Bundle(bundle, dev)
         self.b, self.dev = b, dev
+        # fixer / massfix None = the bundle's recipe (model.json 'run'; absent = P2@200: 1 / 1)
+        fixer = int(b.run.get('fixer', 1)) if fixer is None else int(fixer)
+        massfix = int(b.run.get('massfix', 1)) if massfix is None else int(massfix)
+        self.name = b.run.get('name', 'P2@200')
         self.net = b.build_net(); self.phys = Cm.Physics(b)
         self.WG = Cm.gauss_weights(dev)
         self.FIX = None
@@ -109,7 +119,7 @@ class EmuMet:
             self.FIX = Fixer(dev, b.FN, b.mean, b.std, np.load(b.coeff), terms, latsm=4, levsm=2)
         self.massfix, self.seed, self.keep = int(massfix), int(seed), int(keep)
         self.nframe = int(nframe)
-        prov = (f"src/met/met_emu.py: P2@200 IN THE LOOP, HL (hlr_p), massfix {massfix}, u-fixer {fixer} "
+        prov = (f"src/met/met_emu.py: {self.name} IN THE LOOP, physics {b.physics}, HL (hlr_p), massfix {massfix}, u-fixer {fixer} "
                 f"(latsm 4, levsm 2), seed {seed}, IC {self.t0}, feedback {int(bool(feedback))}; bundle {self.bundle}")
         self.native = native
         if native is None:
@@ -145,7 +155,7 @@ class EmuMet:
             self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='atm')
 
     def describe(self):
-        return (f"JCM emulator P2@200 IN THE LOOP (bundle {self.bundle}, IC {self.t0} = hour {self.hour0}, "
+        return (f"JCM emulator {self.name} IN THE LOOP (physics {self.b.physics}, bundle {self.bundle}, IC {self.t0} = hour {self.hour0}, "
                 f"seed {self.seed}, massfix {self.massfix}, u-fixer {int(self.FIX is not None)}, "
                 f"feedback {int(self.feedback)}); "
                 + ("frames on the emulator's own grid (= the JCM grid), band + radiation-column levels selected"

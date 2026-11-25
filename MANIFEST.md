@@ -62,8 +62,12 @@ hard-coded launcher presets that are visible only by diffing branches.
 | `cesm_emulated` (2026-11-23) | the JCM emulator P2@200 stepped **in the loop** (`MET_SRC=emu`, `ATM_BUNDLE`), regridded on the GPU | as `cesm_numerical` | as `cesm_numerical` | — new; every slot with an emulator runs it; the bundle's one IC fixes `--h0 8766` (1997-01-01T06) |
 | `jcm_met_emulated` (2026-11-23) | as `jcm_numerical` | as `jcm_numerical` | as `jcm_numerical` | — new; `MICRO_ENGINE=emulator` + `RAD_ENGINE=radem` (gen3 JCM) on the JCM grid: the JCM attribution arm. The JCM radem checkpoint is NOT production-ready (2-year runs: heating spikes; docs/EMULATED_LINKING.md) |
 | `jcm_emulated` (2026-11-23) | the JCM emulator P2@200 **in the loop** on its own grid (`MET_SRC=emu`; P2's T63 L95 is the JCM grid, so no interpolation) | as `jcm_numerical` | as `jcm_numerical` | — new; every slot with an emulator runs it; `--h0 8766`. Same JCM-radem caveat (with P2 met its dT_rad diverges after ~day 548) |
+| `cesm_ctm_emulated` (2026-11-25) | as `cesm_numerical` | as `cesm_numerical` | as `cesm_numerical` | — new; the offline-CTM (no feedback) emulated counterpart of `cesm_numerical`. Differs from `cesm_met_emulated` in: `EMU_STUDENT` g2b (copied to `/mnt/nvme_stage/aide_sai_emulated/tomas_student_g2b/`, sha256 in its SHA256SUMS), routing `EMU_PHYS_TOP=0.003 EMU_PHYS_NUM=0 EMU_ONLINE_CORR=0 EMU_TRIAGE=0` (plume only), `EMU_CHEM_GAS=nuc`, radem gen4 f09, `RADEM_PHYS_FALLBACK=20 RADEM_HR_GUARD=100 RADEM_RETRY=1`. Resolves the knob values of the 1-year gate runs `g2b_nuc_inj` / `g2b_nuc_ctrl` (dry run compared with their logs; `EMU_CHEM_GAS=nuc` was exported in those runs, now a knob). Scored: inj within the limits (AOD 3, N 5, reff 3, ARF 5, M 2 %) through day 180, day 365 N +5.90 / reff −3.99 %; ctrl AOD −2.25/−6.68/−10.05/−15.91 % at days 90/180/270/365; 0 radem fallbacks; ~1 h per model year. Known issue: 2 of 8 non-benchmark g2b 1-year trajectories went NaN in one step (under investigation) |
+| `jcm_ctm_emulated` (2026-11-25) | as `jcm_numerical` | as `jcm_numerical` | as `jcm_numerical` | — new; as `cesm_ctm_emulated` on the JCM grid with radem gen4 JCM; the knob values of the 1-year gate run `jcm_g2b_nuc_inj`. Injection arm only scored (no JCM numerical control): day 90 AOD +2.73 / N +1.57 / ARF +6.30 %, day 180 AOD +0.24 / N +2.96 %, day 270 AOD −4.06 / N +9.11 %, day 365 AOD −5.23 / N +8.57 / reff −2.57 / ARF −3.28 / M −0.89 %; 0 radem fallbacks; 46 min per model year |
+| `jcm_emulated_m3` (2026-11-25) | the AL7h70-trained JCM emulator M3@500 **in the loop** (`MET_SRC=emu`, `bundle_M3s500`; AL7h physics `src/atmos/aide_atmos/jcm_physics_al7h.py`, no u-fixer, mass fix, HL QBO drag, all from the bundle's `model.json` `run` section) | as `jcm_numerical` | as `jcm_numerical` | — new; the `jcm_ctm_emulated` aerosol/radiation pieces with the M3@500 atmosphere; IC 1996-01-01T00, `--h0 0`. **Not validated**: 2-year runs `je_m3_g2b_inj` / `_ctrl` pending. Competes with `jcm_emulated_p2`; one of the two is to be deleted |
+| `jcm_emulated_p2` (2026-11-25) | the JCM emulator P2@200 **in the loop** (as `jcm_emulated`) | as `jcm_numerical` | as `jcm_numerical` | — new; the `jcm_ctm_emulated` aerosol/radiation pieces with the P2@200 atmosphere (`--h0 8766`). **Not validated**: 2-year runs `je_p2_g2b_inj` / `_ctrl` pending |
 
-The three emulated presets name the weights by absolute path (`EMU_STUDENT`, `EMU_CKPT`,
+The emulated presets name the weights by absolute path (`EMU_STUDENT`, `EMU_CKPT`,
 `EMU_NORM`, `RADEM_CKPT`, `ATM_BUNDLE`): machine paths, like `jcm_online_numerical`'s, until the
 weights are hosted. Their sha256 are in docs/EMULATED_LINKING.md.
 
@@ -464,6 +468,16 @@ any directory. What they take from the cwd is the checkpoint they read
 
 ## Code state — why the defaults are what they are
 
+- **Emulated CTM presets and their code (2026-11-25; `configs/cesm_ctm_emulated.env`, `jcm_ctm_emulated.env`,
+  `jcm_emulated_m3.env`, `jcm_emulated_p2.env`).** New knobs: `EMU_CHEM_GAS` (module default `relax`, unchanged;
+  the new presets set `nuc`), `EMU_CHEM_OHSUB` (default 0), `RADEM_PHYS_FALLBACK` (default 0 = off),
+  `RADEM_RETRY` (default 0) and `RADEM_HR_GUARD`. **`RADEM_HR_GUARD` defaults to 100 K/day, i.e. ON for every
+  `RAD_ENGINE=radem` preset, including the 2026-11-23 ones**: a radem call above it (or non-finite) is recomputed
+  serially and, unless `RADEM_RETRY=1` and the recompute passes, the run now stops instead of continuing on it
+  (four P2-met runs had one call return global garbage from a healthy state, not reproduced from the checkpoint).
+  `MET_SRC=emu` reads the analytic physics (`p20bt` | `al7h`) and the fixer / massfix recipe from the bundle's
+  `model.json` `run` section (absent = P2@200's p20bt, fixer 1, massfix 1, unchanged) and refuses a bundle whose
+  input layout differs. frames3d also carries the radiation's T column (`FRAME3D_TCOL`, default on, output-only).
 - **The live JCM linking (2026-11-20; `configs/jcm_online_numerical.env`,
   `MET_SRC=jcm_online`; the code dates from 2026-11-18).** `MET_SRC=jcm_online`
   serves exactly what `MET_SRC=jcm` serves, on the same grid, but from jcm-strat

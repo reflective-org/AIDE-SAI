@@ -60,11 +60,21 @@ class Bundle:
         self.lat, self.lon = np.asarray(z["lat"]), np.asarray(z["lon"])
         self.lat_rad_grid, self.lon_rad_grid = np.asarray(z["lat_rad_grid"]), np.asarray(z["lon_rad_grid"])
         self.FN = self.meta["FN"]; self.layout = self.meta["layout"]
+        # make_x / net_input / Physics index the 821-channel input by these positions (P2 and M3 share them; a bundle
+        # with another layout must be refused, not silently mis-indexed)
+        L_ = self.layout
+        if (L_["state"] != [0, 381] or L_["cur0"] != 381 or L_["era5"] != [766, 814] or L_["year"] != 814 or L_["const"] != [815, 821]
+                or L_["n_in"] != 2 or len(L_["forcing_vars"]) != 2 or L_["prediction_shift"] != 0
+                or self.meta["dims"]["num_in_dyn_features"] + self.meta["dims"]["num_in_static_features"] != 821):
+            raise ValueError(f"{path}/model.json: input layout {L_} is not the one aide_atmos.core implements")
         FN = self.FN
         self.iu = [FN.index(f"u_wind_h{l}") for l in range(95)]; self.iv = [FN.index(f"v_wind_h{l}") for l in range(95)]
         self.iT = [FN.index(f"temperature_h{l}") for l in range(95)]; self.iw = [FN.index(f"omega_h{l}") for l in range(95)]
         self.ips = FN.index("normalized_surface_pressure")
-        self.coeff = os.path.join(path, "jcm_analytic_p20bt.npz"); self.force_npz = os.path.join(path, "hlr_p.npz")
+        # (2026-11-24, AL7h70 bundles) physics + coefficient file from model.json 'run'; absent = P2's p20bt
+        self.run = dict(self.meta.get("run", {}))
+        self.physics = self.run.get("physics", "p20bt")
+        self.coeff = os.path.join(path, self.run.get("coeff_file", "jcm_analytic_p20bt.npz")); self.force_npz = os.path.join(path, "hlr_p.npz")
 
     def build_net(self):
         m, d = self.meta["model"], self.meta["dims"]
@@ -80,7 +90,12 @@ class Bundle:
 
     def build_phys(self):
         idx = {k: torch.tensor(v) for k, v in self.meta["phys_idx"].items()}
-        return JCMPhysicsP20bt(self.coeff, idx, nlev=95).to(self.dev)
+        if self.physics == "p20bt":
+            return JCMPhysicsP20bt(self.coeff, idx, nlev=95).to(self.dev)
+        if self.physics == "al7h":
+            from .jcm_physics_al7h import JCMPhysicsAL7h
+            return JCMPhysicsAL7h(self.coeff, idx, nlev=95).to(self.dev)
+        raise ValueError(f"unknown physics {self.physics!r} in {self.path}/model.json")
 
     def ic(self, t0):
         z = np.load(os.path.join(self.path, f"ic_{np.datetime_as_string(np.datetime64(t0), unit='h')}.npz"))

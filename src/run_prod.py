@@ -181,6 +181,8 @@ KNOBS = [
  ("engine", "--emu-triage", "EMU_TRIAGE",   None,   "0|1", "MICRO_ENGINE=emulator: 1 (module default) = 'quiet' cells get an analytic step with their number held fixed (no coagulation); 0 = the network everywhere. The frozen number compounds into a +10-25 % number excess at 20-60 hPa in a CESM-met control by day 30"),
  ("engine", "--emu-online-corr", "EMU_ONLINE_CORR", None, "FRAC", "MICRO_ENGINE=emulator: run the physics on a random FRAC of the network cells each step and correct the network's per-(level, latitude band, bin) bias with the moving-average physics/network ratio (0 = off)"),
  ("engine", "--emu-phys-ptop", "EMU_PHYS_PTOP", None,  "hPa", "MICRO_ENGINE=emulator: every cell above this pressure goes to the physics (class UPPER; 0 = off). The network is unreliable above ~10 hPa"),
+ ("engine", "--emu-chem-ohsub", "EMU_CHEM_OHSUB", None, "0|1", "MICRO_ENGINE=emulator: 1 = project_chem relaxes gas H2SO4 through the 12 OH intervals of the step, not one 6-h exponential at the mean OH"),
+ ("engine", "--emu-chem-gas", "EMU_CHEM_GAS", None, "relax|nuc|net|switch|split", "MICRO_ENGINE=emulator: end-of-step gas H2SO4 in project_chem. relax (module default) = one 6-h production/sink relaxation at the step-mean OH; nuc = replay of TOMAS-fast's own 360-s operator-split gas steps incl. Dunne nucleation uptake (the *_ctm_emulated and jcm_emulated_* presets); net = the network's gas; switch = relax except nucleating cells; split = nuc without the nucleation uptake (diagnostic)"),
  ("engine", "--emu-phys-chunks", "EMU_PHYS_CHUNKS", None, "N", "MICRO_ENGINE=emulator: run the routed physics cells in N chunks sorted by coagulation cost (module default 1; emulated presets 4)"),
  ("engine", "--sm-attn",    "SM_ATTN",      None,   "sdpa|tri|manual", "MICRO_ENGINE=emulator: student attention kernel. sdpa (default) = cuDNN; tri = packed block-diagonal Triton kernel, forward 0.43 -> 0.26 s, NOT bit-identical (2e-4 of attention outputs 1 ulp off; 10 d: N burden <= 0.002 %)"),
  # ---- meteorology source ----
@@ -228,6 +230,9 @@ KNOBS = [
  # ---- radiation engine / reference cache (docs/RADIATION.md) ----
  ("rad", "--rad-engine",   "RAD_ENGINE",   None,   "rrtmgp|radem", "which engine solves the radiation (rrtmgp = the physics; radem = the window_gq aerosol-increment emulator, f09 only, RAD_MODE=anomaly: SW + LW increment nets and the Planck-damping net, no RRTMGP call)"),
  ("rad", "--radem-ckpt",   "RADEM_CKPT",   None,   "DIR",  "RAD_ENGINE=radem: directory with sw.npz lw.npz pl.npz (gen2: /data/tomas-jax-output/radem_gen2_20261119)"),
+ ("rad", "--radem-hr-guard", "RADEM_HR_GUARD", None, "K/DAY", "RAD_ENGINE=radem: a call above this max|heating| (or non-finite) is recomputed serially and both printed per term; then stop (default 100; 0 = off)"),
+ ("rad", "--radem-retry",    "RADEM_RETRY",    None, "0|1",   "RAD_ENGINE=radem: 1 = after the guard's serial recompute passes, continue on it (each retry counted in the log)"),
+ ("rad", "--radem-phys-fallback", "RADEM_PHYS_FALLBACK", None, "K/DAY", "RAD_ENGINE=radem: a step whose radem max|heating| exceeds this (or is non-finite) uses the RRTMGP solve instead, logged + counted (0 = off)"),
  ("rad", "--radem-mufeat", "RADEM_MUFEAT", None,   "0|1",  "RAD_ENGINE=radem: log(mu) and 1/(mu+0.02) SW inputs; gen2 needs 1"),
  ("rad", "--rad-ref-interp-h", "RAD_REF_INTERP_H", None, "H", "RAD_ENGINE=radem: re-bin the MAM4 reference aerosol every H hours and interpolate between (0 = every step; emulated presets 24, 0.001 % rms)"),
  ("rad", "--rad-ref-cache", "RAD_REF_CACHE", None, "PATH|0", "per-archive-hour cache of the reference-aerosol solve and the clear-sky fields (default inputs/cache/rad_ref; bit-identical on a hit, computes+stores on a miss; 0 = off)"),
