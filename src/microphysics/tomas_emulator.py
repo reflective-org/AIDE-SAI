@@ -532,18 +532,31 @@ _DP = (6.0 * _MMID / (np.pi * 1770.0)) ** (1.0 / 3.0)                           
 _DP2 = _DP ** 2
 
 
+# _HOLD (2026-11-25, after the r3_s7 / r3_s1 single-step NaN blow-ups): both partners of every zero-copy DLPack
+# handoff stay referenced until torch's stream has been drained (end of emulate_cells / run_microphysics_full_emulator).
+# Neither allocator knows the other library's stream: when the last torch view of a jax buffer dies, jax's allocator
+# takes the memory back AT ONCE although torch kernels that read it may still be queued (and torch does the same to a
+# temporary imported into jax). A jax allocation in that window overwrites memory torch is about to read. Shown with a
+# concurrent jax-allocating thread (blowup/scripts/race_thread.py): cond_sink's CS/sf are clobbered -> wrong H2SO4 in
+# every network cell and NaN mass after the chem projection. Costs no kernel and no copy (+~2 GB torch peak).
+_HOLD = []
+
+
 def _to_torch(a, dtype=torch.float64):
     """jax (zero-copy via DLPack) or numpy -> torch tensor on the GPU."""
     if torch.is_tensor(a):
         return a.to(_DEV, dtype)
     if isinstance(a, np.ndarray) or not hasattr(a, '__dlpack__'):
         return torch.from_numpy(np.ascontiguousarray(a, dtype=np.float64)).to(_DEV, dtype)
+    _HOLD.append(a)
     return torch.from_dlpack(a).to(dtype)
 
 
 def _to_jax(t):
     """torch (GPU) -> jax, zero-copy; the tensor must not be modified afterwards."""
-    return jax.dlpack.from_dlpack(t.contiguous())
+    t = t.contiguous()
+    _HOLD.append(t)
+    return jax.dlpack.from_dlpack(t)
 
 
 def _oh_to_endpoints(oh_arr, ncell, n_end=N_END):
@@ -672,6 +685,7 @@ def emulate_cells(Nk, Mk, H, S, T, P, RH, OH13, OHbar=None, raw_hook=None, model
                                         OH13=_to_torch(OH13) if (EMU_CHEM_OHSUB or EMU_CHEM_GAS in ('nuc', 'split')) else None, Nk=Nk)
         if _ps: _ssync(); print(f"  [emu-prof]  project_chem: {time.perf_counter() - _t2:.3f}s", flush=True)
     _ssync(); tt.append(time.time())                  # denorm + project
+    _HOLD.clear()                                     # torch's stream is drained: every DLPack partner may go now
     emulate_cells.last_timing = dict(zip(('prep_norm', 'forward', 'denorm_project'), np.diff(tt)))
     if was_np:
         return tuple(x.cpu().numpy() for x in (Nk2, Mk2, H2, S2))
@@ -1415,6 +1429,7 @@ def run_microphysics_full_emulator(num, mas, so2, h2so4, temp3d, pres3d, rh3d,
     _mark('to_jax conversion')
     for a in (num2, mas2, so2_2, h2so4_2):
         a.block_until_ready()
+    _HOLD.clear()                                     # (waits for the torch kernels that produce them, so the stream is drained)
     if os.environ.get('DEBUG') or os.environ.get('PROFILE'):
         lt = emulate_cells.last_timing
         print(f"  [emu] {ncell} cells, network on {n_engine} ({n_engine / ncell * 100:.1f} %"
