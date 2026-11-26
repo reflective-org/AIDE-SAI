@@ -2157,17 +2157,42 @@ def main():
         from concurrent.futures import ThreadPoolExecutor as _TPE
         _ref_pool = _TPE(max_workers=1, thread_name_prefix='refbin'); _ref_fut = {}
 
+        # (2026-11-26, g2e_inj step 1284) an anchor is a device buffer that lives for up to 4 steps beside the
+        # torch emulator's zero-copy DLPack traffic. Each anchor carries the fingerprint (sum, min, max) taken
+        # when it was built; ref_interp re-checks it at every use (6 small reductions, ~ms) and re-bins an
+        # anchor whose buffer no longer matches, so a clobbered reference can never reach radem or the
+        # physics fallback. rebuild=True (the heating guard) discards the cached anchors and re-bins both.
+        _ref_sig = {}
+
+        def _sig(x_):
+            return np.asarray(jnp.stack([jnp.sum(x_), jnp.min(x_), jnp.max(x_)]))
+
+        def _build_anchor(tt):
+            x_ = jax.block_until_ready(jnp.asarray(np.asarray(aer_fill_rad(tt, klevs)[0])))
+            _ref_sig[tt] = _sig(x_)
+            return x_
+
         def _ref_bins(t_):
             if t_ not in _ref_fut:
-                _ref_fut[t_] = _ref_pool.submit(lambda tt=t_: jax.block_until_ready(
-                    jnp.asarray(np.asarray(aer_fill_rad(tt, klevs)[0]))))
+                _ref_fut[t_] = _ref_pool.submit(_build_anchor, t_)
             return _ref_fut[t_]
 
-        def ref_interp(it_):
+        def _anchor(t_, rebuild=False):
+            x_ = _ref_bins(t_).result()
+            if not rebuild:
+                s_ = _sig(x_)
+                if np.array_equal(s_, _ref_sig[t_]) and np.isfinite(s_).all() and s_[1] >= 0.0:
+                    return x_
+                print(f'  RADEM_REF anchor hour {t_}: device buffer changed since it was built '
+                      f'(sum/min/max {_ref_sig[t_].tolist()} -> {s_.tolist()}); re-binning it', flush=True)
+            del _ref_fut[t_]
+            return _ref_bins(t_).result()
+
+        def ref_interp(it_, rebuild=False):
             P_ = RAD_REF_INTERP_H; ta = (it_ // P_) * P_; tb = ta + P_
-            a_ = _ref_bins(ta).result(); b_ = _ref_bins(tb).result(); _ref_bins(tb + P_)   # prefetch next anchor
+            a_ = _anchor(ta, rebuild); b_ = _anchor(tb, rebuild); _ref_bins(tb + P_)   # prefetch next anchor
             for k_ in [k_ for k_ in _ref_fut if k_ < ta]:
-                del _ref_fut[k_]
+                del _ref_fut[k_]; _ref_sig.pop(k_, None)
             return a_ + (b_ - a_) * ((it_ - ta) / P_)
     if AER_FILL_FN is not None:
         def aer_fill(t, levs, lat_idx=None):
@@ -3392,7 +3417,9 @@ def main():
                     if RADEM_HR_GUARD and (not np.isfinite(_hrmax) or _hrmax > RADEM_HR_GUARD
                                            or not bool(jnp.isfinite(hr_anom).all())):
                         _T2 = np.asarray(temp(it1), np.float64)
-                        _nr2 = jnp.asarray(ref_interp(it1) if RAD_REF_INTERP_H else aer_fill_rad(it1, klevs)[0])
+                        # the recompute re-bins the reference from the climatology (rebuild=True): reusing the
+                        # cached anchors made it a copy of the first call's reference, not a recompute
+                        _nr2 = jnp.asarray(ref_interp(it1, rebuild=True) if RAD_REF_INTERP_H else aer_fill_rad(it1, klevs)[0])
                         _pl2 = radem.planck(H0 + it1, _T2, _dTn)
                         _e02 = radem.increment(H0 + it1, _nr2, _T2)
                         _w2 = radem.prep_wt(H0 + it1, _T2 + _dTn if RAD_T_FEEDBACK else _T2)
@@ -3411,6 +3438,17 @@ def main():
                         _hr2 = jnp.asarray((_e12['sw'] + _e12['lw'] + _pl2['sw'] + _pl2['lw'] - _e02['sw'] - _e02['lw'])
                                            / 86400.0, jnp.float64)
                         _hr2max = float(jnp.nanmax(jnp.abs(_hr2))) * 86400.0
+                        _phys_fb = None                       # the recompute's own result decides the fluxes
+                        if RADEM_PHYS_FALLBACK and (not np.isfinite(_hr2max) or _hr2max > RADEM_PHYS_FALLBACK
+                                                    or not bool(jnp.isfinite(_hr2).all())):
+                            # the same radem -> physics fallback as above, now on the rebuilt reference
+                            _kw = {} if RAD_T_FEEDBACK else dict(optics_at_met=True)
+                            _hr2, _d1p, _d0p = rad.heating_anomaly(H0 + it1, aer_to_bins(num, mas)[0], _nr2,
+                                                                   _dTn, T_band=_T2, **_kw)
+                            _phys_fb = (_d1p, _d0p); _radem_fallbacks += 1
+                            _hr2max = float(jnp.nanmax(jnp.abs(_hr2))) * 86400.0
+                            print(f'  RADEM_GUARD step {s}: recompute on the rebuilt reference uses the RRTMGP solve '
+                                  f'(max|hr| {_hr2max:.4g} K/day); fallback #{_radem_fallbacks} this run', flush=True)
                         if RADEM_RETRY and np.isfinite(_hr2max) and _hr2max <= RADEM_HR_GUARD \
                                 and bool(jnp.isfinite(_hr2).all()):
                             _radem_retries += 1
