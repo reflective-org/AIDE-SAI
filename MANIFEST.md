@@ -733,9 +733,15 @@ any directory. What they take from the cwd is the checkpoint they read
     hard-codes ICOMP=44, so 42 zero species slots ride along; a sulfate-only
     build (ICOMP=2) is round-off identical and 5.6x faster but needs a
     tomas-jax change (configurable composition).
-  * `MICRO_MAX_WALL=300` — microphysics of one full-grid 6 h step <= 5 min; the
-    run aborts (`MicroTooSlow`) past it. Measured: 239 s on one H200 (1,327,104
-    cells), 44.5 s over six (`MICRO_GPUS=6`, one host thread per device).
+  * `MICRO_MAX_WALL=1000` — microphysics of one full-grid 6 h step <= 1000 s;
+    the run aborts (`MicroTooSlow`) past it. Measured: 239 s on one H200
+    (1,327,104 cells), 44.5 s over six (`MICRO_GPUS=6`, one host thread per
+    device); `cesm_adaptive_substep` 30-40 s on its own GPU. It was 300 s until
+    2026-11-28, when the `cesm_adaptive_substep` 2-yr run aborted at day 61:
+    its steps took 50-100 s with another user's job on the same GPU, and one
+    reached 301 s. Raised to 1000 s (user's choice) so GPU contention does not
+    stop a long run, while a hopeless step (a runaway sub-step count) still
+    aborts. Run control only: not stamped, results unchanged.
   * `CELL_CHUNK=50000` — memory only; batch size does not change throughput.
   The Tabazadeh wt% that settling and the wet optics use is
   `settling.h2so4_equilibrium_wt`: dev's `tabazadeh_h2so4_wt` vmapped over

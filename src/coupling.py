@@ -932,8 +932,10 @@ def _check_coag_scale():
 MICRO_MNFIX_TRIM = os.environ.get('MICRO_MNFIX_TRIM', '1') != '0'
 # wall-clock budget for ONE step's microphysics [s]. A step that exceeds it
 # aborts the run (the user's limit, 2026-11-18): a slow micro step means a
-# misconfiguration, not something to wait out.
-MICRO_MAX_WALL = float(os.environ.get('MICRO_MAX_WALL', '300'))
+# misconfiguration, not something to wait out. 300 s until 2026-11-28, raised
+# to 1000 s (user's choice) after a 2-yr run whose steps take 30-100 s hit 301 s
+# while another job shared its GPU.
+MICRO_MAX_WALL = float(os.environ.get('MICRO_MAX_WALL', '1000'))
 # GPUs the micro cells are spread over: 1 = this process's first device (one
 # GPU per run, the default); N > 1 = the first N visible devices, one host
 # thread each. dev's step carries jax.debug.callback warnings, which serialise

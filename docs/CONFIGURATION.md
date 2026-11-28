@@ -122,7 +122,7 @@ sea salt are not carried, and ions are off.
   "A preset that needs a different model commit"). Then the `MICRO_*` knobs in
   the physics-stages table apply: `MICRO_DT` (60 s, must divide the step),
   `MICRO_NCOAG` (1), `MICRO_COAG` (`fixed`), `MICRO_FION` (0), `MICRO_MNFIX_TRIM`
-  (1), `MICRO_MAX_WALL` (300 s abort), `MICRO_GPUS` (1), `CELL_CHUNK` (50000).
+  (1), `MICRO_MAX_WALL` (1000 s abort), `MICRO_GPUS` (1), `CELL_CHUNK` (50000).
   From tomas-jax PR #49 on (preset `cesm_adaptive_substep`, `models/tomas-jax-dev`)
   also `MICRO_COAG=heun` (heun_adaptive), `MICRO_GAS_SUBSTEP` (`none`; `adaptive`
   = adaptive gas sub-steps), `MICRO_GAS_FRAC` (0.1), `MICRO_GAS_MAX_SUBSTEPS`
@@ -307,7 +307,7 @@ has a column of its own.
 | `--micro-fn-scale` | `MICRO_FN_SCALE` | — | — | MICRO=full: multiplier on the total nucleation rate passed to make_step as fn_scale (sensitivity knob; default 1 = unchanged; the adaptive gas sub-steps see the scaled rate; fast engine: FAST_FN_SCALE) |
 | `--micro-fion` | `MICRO_FION` | — | — | MICRO=full: ion-pair production for ion-induced nucleation (default 0 = off; dev's strat setup uses 10) |
 | `--micro-mnfix-trim` | `MICRO_MNFIX_TRIM` | — | — | MICRO=full: MNFIX over out-of-range bins only (default 1; bit-identical to 0 and 5x faster here) |
-| `--micro-max-wall` | `MICRO_MAX_WALL` | — | — | MICRO=full: abort the run if one step's microphysics takes longer (default 300) |
+| `--micro-max-wall` | `MICRO_MAX_WALL` | — | — | MICRO=full: abort the run if one step's microphysics takes longer (default 1000) |
 | `--micro-gpus` | `MICRO_GPUS` | — | — | MICRO=full: spread the micro cells over the first N visible GPUs (default 1; needs --gpu to expose them) |
 | `--settle` | `SETTLE` | — | — | gravitational settling (default on) |
 | `--wet-settling` | `WET_SETTLING` | — | — | hygroscopic growth in the settling velocity |

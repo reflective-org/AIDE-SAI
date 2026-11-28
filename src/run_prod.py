@@ -152,7 +152,7 @@ KNOBS = [
  ("phys", "--micro-fn-scale", "MICRO_FN_SCALE", None, "x", "MICRO=full: multiplier on the total nucleation rate passed to make_step as fn_scale (sensitivity knob; default 1 = unchanged; the adaptive gas sub-steps see the scaled rate; fast engine: FAST_FN_SCALE)"),
  ("phys", "--micro-fion",  "MICRO_FION",   None,   "cm-3 s-1", "MICRO=full: ion-pair production for ion-induced nucleation (default 0 = off; dev's strat setup uses 10)"),
  ("phys", "--micro-mnfix-trim", "MICRO_MNFIX_TRIM", None, "0|1", "MICRO=full: MNFIX over out-of-range bins only (default 1; bit-identical to 0 and 5x faster here)"),
- ("phys", "--micro-max-wall", "MICRO_MAX_WALL", None, "s", "MICRO=full: abort the run if one step's microphysics takes longer (default 300)"),
+ ("phys", "--micro-max-wall", "MICRO_MAX_WALL", None, "s", "MICRO=full: abort the run if one step's microphysics takes longer (default 1000)"),
  ("phys", "--micro-gpus",  "MICRO_GPUS",   None,   "N",   "MICRO=full: spread the micro cells over the first N visible GPUs (default 1; needs --gpu to expose them)"),
  ("phys", "--settle",      "SETTLE",       None,   "0|1", "gravitational settling (default on)"),
  ("phys", "--wet-settling", "WET_SETTLING", None,  "0|1", "hygroscopic growth in the settling velocity"),

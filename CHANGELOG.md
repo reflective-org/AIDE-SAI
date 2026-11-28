@@ -52,6 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **`MICRO_MAX_WALL` default 300 → 1000 s.** A `MICRO=full` run now aborts
+  only when one step's microphysics takes over 1000 s. The 300 s limit
+  stopped the `cesm_adaptive_substep` 2-yr run at day 61 when another job
+  shared its GPU. Run control only; results unchanged.
 - **Docs: the model is one-way in every shipped linking.** README, CLAUDE.md,
   docs/README.md, RADIATION.md, BOUNDARY_CONDITIONS.md, CONFIGURATION.md,
   MANIFEST and the `--rad-t-feedback` help no longer call aerosol, radiation and
