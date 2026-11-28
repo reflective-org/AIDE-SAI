@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **CCMI schedule 2025-2035, `inputs/injection/ccmi2022_sai_30NS_2025-2035.csv`.**
+  From the CCMI injection start (2025): 1.04 ... 7.05 Tg SO2/yr, all at 30N/30S (the
+  15N/15S share, 2 x 0.17 Tg/yr in 2034 only, is put at 30N/30S). CI: `test_inj_schedule.py`.
 - **CCMI schedule with spin-up, `inputs/injection/ccmi2022_sai_30NS_2027-2034.csv`.**
   2.13, 2.29, 2.72 Tg SO2/yr for 2027-2029 (spin-up), then the 2030-2034 rates.
   CCMI 2030 carries aerosol from the injection before 2030; starting in 2027

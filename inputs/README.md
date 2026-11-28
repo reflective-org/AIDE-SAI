@@ -31,7 +31,8 @@ Fig. 2b at the integer-year ticks (read error ~0.3 Tg/yr). Use with
 `--inj-lat 30 --inj-mirror 1 --inj-zonal 0 --inj-lon 180 --inj-hpa 75`.
 `ccmi2022_sai_30NS_2027-2034.csv`: the same with 2027-2029 prepended as spin-up
 (2.13, 2.29, 2.72), so that the aerosol in 2030 includes the earlier injection
-as in CCMI; same options.
+as in CCMI; same options. `ccmi2022_sai_30NS_2025-2035.csv`: 2025 (CCMI injection start) to
+2035, all at 30N/30S (15N/15S ignored; 2 x 0.17 Tg/yr in 2034 in CCMI); same options.
 
 ## `cache/` (gitignored)
 

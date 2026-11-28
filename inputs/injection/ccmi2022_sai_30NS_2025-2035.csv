@@ -1,0 +1,26 @@
+# SO2 injection schedule, read by INJ_SO2_SCHED_FILE (src/inj_schedule.py).
+# year_offset: model year counted from the run start (365-day noleap years, hour 0 = H0).
+# tg_so2_yr:   TOTAL SO2 release in that year (Tg SO2/yr), split as INJ_MIRROR/INJ_ZONAL say.
+# source_year: the calendar year of the reference the value is taken from (informational).
+#
+# Source: CCMI-2022 "SSP2-4.5 SAI" fully coupled CESM2-WACCM6 run, Tilmes et al. (2025),
+#   ACP 25, 6001-6023, doi:10.5194/acp-25-6001-2025, Fig. 2b, black (total) curve, mean of
+#   the two members, read AT the integer-year tick: the curves are polylines with one vertex
+#   per year there (read error ~0.3 Tg/yr). Twice the red (per-site 30N/30S) curve agrees
+#   within 0.04 Tg/yr. Injection starts in 2025 (Tilmes et al. 2025, Sect. 2.2.2). The 15N/15S
+#   sites are ignored: the whole total goes to 30N/30S (CCMI puts 2 x 0.17 Tg/yr at 15N/15S in
+#   2034 only; none in 2025-2033 and 2035). 180 deg, ~75 hPa (18.1 km).
+#   Digitiser: AIDE-eval, AIDE-SAI/scripts/digitize_tilmes2025_fig2b.py.
+#   Member spread 2025-2026: 0.26-1.39, 1.25-2.06 Tg/yr. Rows 2-9 equal ccmi2022_sai_30NS_2027-2034.csv.
+year_offset,tg_so2_yr,source_year
+0,1.04,2025
+1,1.66,2026
+2,2.13,2027
+3,2.29,2028
+4,2.72,2029
+5,3.81,2030
+6,4.72,2031
+7,5.60,2032
+8,6.34,2033
+9,6.70,2034
+10,7.05,2035
