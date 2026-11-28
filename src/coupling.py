@@ -677,7 +677,16 @@ PHYS_CFG = np.array([float(WET_SETTLING), float(WET_OPTICS), float(SETTLE_ENABLE
                      # 0 reproduces the runs made before PR #4, 2026-11-24). -1 when the
                      # transport is not sl.
                      (float(os.environ.get('ADV_SL_RHONORM', '1') != '0')
-                      if ADV_SCHEME == 'sl' else -1.0)])
+                      if ADV_SCHEME == 'sl' else -1.0),
+                     # appended: the MAM4-JAX modal engine (MICRO_ENGINE=mam4,
+                     # microphysics/mam4_adapter.py) and its physics set: 0 = swap
+                     # (Dunne nucleation + Tabazadeh water), 1 = stock. -1 when the
+                     # engine is not mam4. A modal state cannot be resumed as bins
+                     # (the checkpoint geometry check refuses it); this records which
+                     # MAM4 physics integrated it.
+                     (float(os.environ.get('MAM4_PHYS', 'swap').lower() == 'stock')
+                      if os.environ.get('MICRO_ENGINE', 'fast').lower() == 'mam4'
+                      else -1.0)])
 PHYS_CFG_KEYS = np.array(['WET_SETTLING', 'WET_OPTICS', 'SETTLE', 'ADV_VPOS',
                           'MICRO_ENGINE=emulator', 'ADV_SCHEME=sl', 'RAD_ENGINE=emulator',
                           'ADV_SCHEME=ffsl', 'MET_SRC=file', 'BC_SRC=clim', 'ADV_PASSIVE',
@@ -685,7 +694,7 @@ PHYS_CFG_KEYS = np.array(['WET_SETTLING', 'WET_OPTICS', 'SETTLE', 'ADV_VPOS',
                           'RAD_SOLAR_ALIGN', 'MICRO_ENGINE=full', 'ADV_SCHEME=lr',
                           'MET_RH', 'RAD_T_FEEDBACK', 'MICRO_DT', 'MICRO_NCOAG',
                           'MICRO_COAG=adaptive', 'MICRO_FION', 'MET_SRC=jcm', 'MET_Q=met',
-                          'MET_SRC=jcm_online', 'ADV_SL_RHONORM'])
+                          'MET_SRC=jcm_online', 'ADV_SL_RHONORM', 'MAM4_PHYS'])
 ALPHA_COND = float(os.environ.get('ALPHA_COND', '1.0'))  # H2SO4 accommodation coeff (SAI box-model value)
 # ---- diurnal OH from a solar-zenith-angle curve (Hanisco et al. 2001, Fig. 1) ----
 # DEFAULT ON. The SO2+OH chemistry uses OH(theta) read off the paper's figure
