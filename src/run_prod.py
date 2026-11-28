@@ -166,10 +166,15 @@ KNOBS = [
  ("chem", "--oh-substeps", "OH_SUBSTEPS",  None,   "N",   "OH samples per coupling step"),
  ("chem", "--n-coag-substeps", "N_COAG_SUBSTEPS", None, "N", "forward-Euler coag substeps (legacy MICRO=coag path)"),
  # ---- microphysics engine selection ----
- ("engine", "--micro-engine", "MICRO_ENGINE", None, "fast|full",
+ ("engine", "--micro-engine", "MICRO_ENGINE", None, "fast|full|mam4",
                                                           "which engine advances the run (default fast = tomas_jax.fast, "
                                                           "tomas-jax gpu-fast; full = tomas-jax dev make_step, which needs a "
-                                                          "preset whose tomas-jax slot is a dev checkout)"),
+                                                          "preset whose tomas-jax slot is a dev checkout; mam4 = MAM4-JAX "
+                                                          "modal microphysics, 4 modes instead of 40 bins, which needs the "
+                                                          "mam4-jax slot: preset cesm_mam4)"),
+ ("engine", "--mam4-phys", "MAM4_PHYS", None, "swap|stock", "MICRO_ENGINE=mam4: the physics set inside the MAM4 core. swap (default) = Dunne 2016 nucleation rate + Tabazadeh 1997 water uptake, the tomas_jax.fast functions, so MAM4 and TOMAS share nucleation rate, water and chemistry; stock = MAM4-JAX as shipped (Vehkamaki 2002 nucleation, Koehler water uptake)"),
+ ("engine", "--mam4-dt", "MAM4_DT", None, "s", "MICRO_ENGINE=mam4: inner MAM4 core step (default 1800 s, CAM's physics step; must divide the 6 h coupling step)"),
+ ("engine", "--mam4-cell-cap", "MAM4_CELL_CAP", None, "N", "MICRO_ENGINE=mam4: grid cells per jitted chunk (default 250000; memory only, cannot change results)"),
  ("engine", "--micro-wrap-device", "MICRO_WRAP_DEVICE", None, "0|1", "perf: MICRO_ENGINE=fast adapter (microphysics/tomas_fast.py) does its unit conversion, transposes, consistency clip and OH field on the device, no host round trip for num/mas (not bit-identical: device reductions/ordering give ~1e-12 rel diffs in a few cells, within run-to-run GPU noise; default 1 since 2026-11-23, not used under FAST_MULTIGPU on >1 device; 0 = numpy, the old default)"),
  # ---- meteorology source ----
  ("met", "--met-src",      "MET_SRC",      None,   "cesm|file|jcm|jcm_online", "where U/V/OMEGA/T come from (set by the preset): cesm = the hourly CESM h1 archive; jcm = a jcm-strat run directory (--jcm-dir), 6-hourly, and the model GRID with it (T63 Gaussian 96x192, JCM's native levels in the band; needs --clim-file on that grid, scripts/met/regrid_clim_to_grid.py); jcm_online = the same fields and grid from the jcm-strat AL7h model integrated LIVE beside this one (src/met/jcm_server.py, a subprocess under --jcm-py on the same GPU; code from the jcm-strat slot), started from the --jcm-dir chain's 1 January checkpoint; file = step-end frames in MET_DIR (the seam for an emulated dycore). Everything else (Q, gases, reservoirs, the radiation column below the band) comes from --bc-src"),
@@ -264,13 +269,14 @@ GROUPS = [
 # No shell evaluation, no includes: a preset is read the same way everywhere.
 # ---------------------------------------------------------------------------
 SLOT_ENV = {"tomas-jax": "TOMAS_JAX_PATH", "jax-rrtmgp": "RRTMGP_PATH",
-            "jcm-strat": "JCM_STRAT_PATH"}
+            "jcm-strat": "JCM_STRAT_PATH", "mam4-jax": "MAM4_JAX_PATH"}
 # Slots only some linkings use: slot -> (knob, the values that need it). A preset
 # pins such a slot exactly when its knob takes one of those values, and never
 # otherwise, so a linking that does not run jcm-strat neither needs the
 # submodule checked out nor names a commit it does not use. Every other slot is
 # pinned by every preset (scripts/validation/test_configs.py).
-SLOT_NEEDED_IF = {"jcm-strat": ("MET_SRC", {"jcm_online"})}
+SLOT_NEEDED_IF = {"jcm-strat": ("MET_SRC", {"jcm_online"}),
+                  "mam4-jax": ("MICRO_ENGINE", {"mam4"})}
 
 
 def slots_needed(values):
@@ -288,7 +294,7 @@ PRESET_FORBIDDEN = {
     "INJ_SO2_TG_YR", "INJ_H2SO4_TG_YR", "INJ_HPA", "INJ_LAT", "INJ_LON",
     "INJ_ZONAL", "INJ_MIRROR", "INJ_SO2_SCHED_FILE", "N_HOURS", "N_DAYS", "OUT_TAG", "RESUME", "H0",
     "MICRO_SUBSTEPS", "OH_SUBSTEPS", "DEBUG", "PROFILE", "DUMP_PREMICRO",
-    "INIT_SIGMA", "TOMAS_JAX_PATH", "RRTMGP_PATH", "JCM_STRAT_PATH",
+    "INIT_SIGMA", "TOMAS_JAX_PATH", "RRTMGP_PATH", "JCM_STRAT_PATH", "MAM4_JAX_PATH",
 }
 KNOB_NAMES = {row[2] for row in KNOBS}
 # Knobs whose value is a path. In a preset a relative one is relative to the

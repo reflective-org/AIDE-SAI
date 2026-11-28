@@ -5,8 +5,9 @@ For every configs/*.env:
   * it parses with run_prod.py's own loader (known knobs only, no forbidden
     keys, well-formed #@submodule lines);
   * it pins every model slot it needs exactly once (every slot, except that a
-    slot in run_prod.SLOT_NEEDED_IF -- jcm-strat -- is pinned exactly when the
-    preset selects what uses it, MET_SRC=jcm_online, and never otherwise);
+    slot in run_prod.SLOT_NEEDED_IF -- jcm-strat, mam4-jax -- is pinned exactly
+    when the preset selects what uses it, MET_SRC=jcm_online or
+    MICRO_ENGINE=mam4, and never otherwise);
   * every #@submodule PATH that is a registered submodule is pinned to exactly
     the commit the superproject records for it (the gitlink in the index, which
     is HEAD's on a clean checkout and in CI), so a preset and
