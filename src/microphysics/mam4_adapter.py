@@ -480,6 +480,13 @@ def run_microphysics_full_mam4(num, so4, so2, h2so4, temp3d, pres3d, rh3d, oh3d,
 # 1770 kg/m3), identical to bin_mam4's binning of the archive, so the binned
 # state is what the TOMAS run would see for the same archive values.
 _LNXK = np.log(C.XK_NP)                      # (41,)
+# Outer edges opened: each mode's lognormal tails below XK[0] / above XK[-1]
+# fold into bins 0 / NBINS-1, so sum_k fn = sum_k fm = 1 per mode and the
+# settle refit conserves N and M per mode. MAM4 sediments its modes whole; a
+# finite grid would otherwise drop the tails at every settle step
+# (0.034 of starting mass per year in AIDE-SAI-link's 1997 control run).
+_LNXK_OPEN = _LNXK.copy()
+_LNXK_OPEN[0], _LNXK_OPEN[-1] = -np.inf, np.inf
 
 
 def _phi(z):
@@ -498,8 +505,8 @@ def mode_bin_fractions(num_m, so4_m, sigma_g):
     amm = np.where(valid, so4_m / np.maximum(num_m, 1e-300), 1.0)
     lnmg = np.log(amm) - 0.5 * s * s             # number-median mass
     lnmg_mass = lnmg + s * s                     # mass-median mass
-    fn = np.diff(_phi((_LNXK[:, None] - lnmg[None, :]) / s), axis=0)
-    fm = np.diff(_phi((_LNXK[:, None] - lnmg_mass[None, :]) / s), axis=0)
+    fn = np.diff(_phi((_LNXK_OPEN[:, None] - lnmg[None, :]) / s), axis=0)
+    fm = np.diff(_phi((_LNXK_OPEN[:, None] - lnmg_mass[None, :]) / s), axis=0)
     fn[:, ~valid] = 0.0; fm[:, ~valid] = 0.0
     return fn, fm
 
@@ -524,9 +531,8 @@ def bins_to_modes(num_bin, mas_bin, fn, fm, num_m, so4_m):
     """Refit the modes from (settled) bins: each bin's number/mass is handed
     back to the modes in the proportion they contributed to that bin before
     settling (fn, fm from modes_to_bins), conserving total number and mass per
-    cell exactly. On a static state this is the identity up to the lognormal
-    tails that fall outside the 40-bin grid (measured in AIDE-SAI-link
-    runs/mam4_dev/STATUS.md)."""
+    cell exactly. On a static state this is the identity: the lognormal tails
+    outside the 40-bin grid are folded into the edge bins (_LNXK_OPEN)."""
     shape = num_bin.shape[1:]
     G = int(np.prod(shape))
     nb = np.asarray(num_bin, np.float64).reshape(C.NBINS, G)
@@ -625,7 +631,7 @@ def modal_fill(ds_by_var, t, levs, lat_idx=None):
 # per-mode loop kept explicit so the (41, G) intermediates are 0.44 GB each
 # instead of 1.7 GB for a (41, 4, G) block. The numpy versions stay as the
 # reference for AIDE-SAI-link runs/mam4_dev/jax_port_test.py.
-_LNXK_J = jnp.asarray(_LNXK)
+_LNXK_J = jnp.asarray(_LNXK_OPEN)
 _S3_J = jnp.asarray(3.0 * ALNSG)                 # (4,) ln-mass width per mode
 _BIN_HOME_J = jnp.asarray(_BIN_HOME)             # (NBINS, 4)
 
