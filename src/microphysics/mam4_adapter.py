@@ -98,7 +98,8 @@ from tomas_jax.fast.water import h2so4_equilibrium_wt     # noqa: E402
 from tomas_jax.physics.nucleation import _MNUC            # noqa: E402  Dunne/Kulmala cluster mass
 from tomas_jax.physics.so2_chemistry import so2_oxidation_step    # noqa: E402
 from tomas_jax.core.config import (N_GAS_SPECIES, SRTSO4 as _G_H2SO4,  # noqa: E402
-                                   SRTSO2 as _G_SO2, MW_SO4 as _MW_SO4_TOMAS)
+                                   SRTSO2 as _G_SO2, MW_SO4 as _MW_SO4_TOMAS,
+                                   MW_H2SO4 as _MW_H2SO4_TOMAS)
 
 # ---- knobs -------------------------------------------------------------------
 MAM4_DT       = float(os.environ.get('MAM4_DT', '1800'))      # inner core step [s]
@@ -135,9 +136,16 @@ ALNSG      = np.log(SIGMA_G)
 DGNUM0     = np.asarray(D.DGNUM_AMODE)                      # calcsize's seed dgnum
 RHO_SO4    = float(C.RHO_AER)                               # 1770, both engines
 MW_SO4A_Q  = float(D.ADV_MASS[SO4_SLOTS[0] - 5])            # 115.107 (vmr factor of the so4 slots)
-MW_H2SO4   = 98.0784
+MW_H2SO4   = float(D.ADV_MASS[H2SO4_SLOT - 5])              # 98.0784, the core's H2SO4
+assert abs(MW_H2SO4 - 98.0784) < 1e-9, MW_H2SO4
 SO4_TO_Q   = MW_SO4A_Q / _MW_SO4_TOMAS                      # kg SO4(96) -> MAM4 so4_a mass
 Q_TO_SO4   = 1.0 / SO4_TO_Q
+# The coupler and tomas_jax's chemistry carry H2SO4 as kg at MW 98.0; the core
+# converts its H2SO4 slot to moles at 98.0784. Hand the slot over in the core's
+# mass convention so the moles of oxidised sulfur are conserved (without this,
+# 1 mol from the chemistry entered the core as 98.0/98.0784 = 0.99920 mol).
+H2SO4_TO_Q = MW_H2SO4 / _MW_H2SO4_TOMAS                     # kg H2SO4(98.0) -> core slot
+Q_TO_H2SO4 = 1.0 / H2SO4_TO_Q
 ZMID_STRAT = 20000.0   # [m] any value above pblh=0: the PBL nucleation branch is off
                        # (and gone entirely under MAM4_PHYS=swap)
 
@@ -284,7 +292,7 @@ def wateruptake_tabazadeh(state):
 
     so4_q = q[..., SO4_SLOTS] * jnp.asarray(SO4_VALID, dtype=jnp.float64)  # (..., 4) MAM4 mass
     moles = so4_q / MW_SO4A_Q                                 # kmol SO4 / kg air
-    acid = moles * MW_H2SO4                                   # kg H2SO4 / kg air
+    acid = moles * _MW_H2SO4_TOMAS                            # kg H2SO4 / kg air, as tomas_jax.fast.water (98/96 per SO4)
     dryvolmr = so4_q / RHO_SO4                                # m3 / kg air
 
     wt = h2so4_equilibrium_wt(t, rh * 100.0)                  # (...,) in [10, 80]
@@ -368,8 +376,8 @@ def _make_run_cells(phys, n_inner, dt_inner):
     def run(q0, so2_kg0, T, P, RH, rho, OH):
         def body(carry, oh):
             q, so2_kg = carry
-            h2so4_kg, so2_kg = v_chem(q[:, H2SO4_SLOT] * rho, so2_kg, T, P, RH, oh)
-            q = q.at[:, H2SO4_SLOT].set(h2so4_kg / rho)
+            h2so4_kg, so2_kg = v_chem(q[:, H2SO4_SLOT] * rho * Q_TO_H2SO4, so2_kg, T, P, RH, oh)
+            q = q.at[:, H2SO4_SLOT].set(h2so4_kg * H2SO4_TO_Q / rho)
             q = v_step(q, T, P, RH)
             return (q, so2_kg), None
         (q, so2_kg), _ = jax.lax.scan(body, (q0, so2_kg0), OH, length=n_inner)
@@ -399,7 +407,7 @@ def pack_q(num_m, so4_m, h2so4, T, P, RH):
     q = np.zeros((ncell, PCNST), dtype=np.float64)
     q[:, NUM_SLOTS] = np.maximum(num_m, 0.0)
     q[:, SO4_SLOTS[SO4_VALID]] = np.maximum(so4_m[:, SO4_VALID], 0.0) * SO4_TO_Q
-    q[:, H2SO4_SLOT] = np.maximum(h2so4, 0.0)
+    q[:, H2SO4_SLOT] = np.maximum(h2so4, 0.0) * H2SO4_TO_Q
     q[:, H2OMMR_SLOT] = np.asarray(RH) * C.qsat_ice(np.asarray(T, np.float64), np.asarray(P, np.float64))
     return q
 
@@ -410,7 +418,7 @@ def unpack_q(q):
     num_m = q[:, NUM_SLOTS]
     so4_m = np.zeros((q.shape[0], NMODE), dtype=np.float64)
     so4_m[:, SO4_VALID] = q[:, SO4_SLOTS[SO4_VALID]] * Q_TO_SO4
-    return num_m, so4_m, q[:, H2SO4_SLOT]
+    return num_m, so4_m, q[:, H2SO4_SLOT] * Q_TO_H2SO4
 
 
 # =============================================================================
