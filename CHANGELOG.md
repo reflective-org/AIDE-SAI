@@ -15,6 +15,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `--mam4-dt`, `--mam4-cell-cap`. `PHYS_CFG` gets an appended `MAM4_PHYS`
   entry (-1 under TOMAS). TOMAS runs unchanged (24 h smoke vs c947ab6).
   Limitations: `docs/MAM4_ENGINE.md`.
+- **MAM4 engine fixes before the CCMI MAM4 run (2026-11-28).** Adapter: the
+  mode-to-bin cut folds the lognormal tails outside 1.7 nm-17.55 um into the
+  edge bins (they were dropped and booked as settling: 5e-5 of M0 in 48 h);
+  H2SO4 enters the core at its own molecular weight (98.0784 vs 98.0, -8e-4 of
+  oxidised sulfur). MAM4-JAX: `patches/mam4-jax-uptkrate.patch` on the pin gives
+  the KK2002 survival factor the H2SO4 condensation sink instead of a 1e-3 s-1
+  placeholder (#17). Kept and tracked: E3SM mode set vs CESM2-WACCM6 (#16),
+  so4_a molecular weight (#19).
 - **CCMI schedule 2025-2035, `inputs/injection/ccmi2022_sai_30NS_2025-2035.csv`.**
   From the CCMI injection start (2025): 1.04 ... 7.05 Tg SO2/yr, all at 30N/30S (the
   15N/15S share, 2 x 0.17 Tg/yr in 2034 only, is put at 30N/30S). CI: `test_inj_schedule.py`.

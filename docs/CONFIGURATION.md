@@ -123,7 +123,7 @@ sea salt are not carried, and ions are off.
   the physics-stages table apply: `MICRO_DT` (60 s, must divide the step),
   `MICRO_NCOAG` (1), `MICRO_COAG` (`fixed`), `MICRO_FION` (0), `MICRO_MNFIX_TRIM`
   (1), `MICRO_MAX_WALL` (300 s abort), `MICRO_GPUS` (1), `CELL_CHUNK` (50000).
-- `MICRO_ENGINE=mam4`: MAM4-JAX (`models/MAM4-JAX`, `46f3cc7`) through
+- `MICRO_ENGINE=mam4`: MAM4-JAX (`models/MAM4-JAX`, `46f3cc7` + `patches/mam4-jax-uptkrate.patch`) through
   `src/microphysics/mam4_adapter.py`; only the preset `cesm_mam4` pins the
   `mam4-jax` slot. The aerosol state is 4 modes, not 40 bins; settling and
   optics see the modes cut onto the bins ([MAM4_ENGINE.md](./MAM4_ENGINE.md)).

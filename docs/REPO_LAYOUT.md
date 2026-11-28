@@ -17,6 +17,7 @@ AIDE-SAI/
     jax-rrtmgp/      radiative transfer              (99d2d71 + patches/jax-rrtmgp-zenith.patch)
   patches/         patches that must be applied to a submodule
     jax-rrtmgp-zenith.patch
+    mam4-jax-uptkrate.patch   (preset cesm_mam4 only)
   src/             ALL source code needed to advance the coupled state
     _paths.py        import-path setup; also defines REPO_ROOT, MODELS, INPUTS
     run_prod.py      the launcher: applies a preset, verifies its pins, execs driver_fast.py
@@ -112,6 +113,7 @@ git clone --recurse-submodules https://github.com/reflective-org/AIDE-SAI.git
 # or, in an existing clone:
 git submodule update --init --recursive
 git -C models/jax-rrtmgp apply ../../patches/jax-rrtmgp-zenith.patch
+git -C models/MAM4-JAX apply ../../patches/mam4-jax-uptkrate.patch   # cesm_mam4 only
 ```
 
 Outside `run_prod.py`, `src/coupling.py` and `src/radiation/radiation.py`

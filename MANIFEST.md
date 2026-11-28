@@ -249,12 +249,13 @@ third submodule, `models/jcm-strat`, is needed only by `jcm_online_numerical`;
 | repo | required state | why | symptom if skipped |
 |---|---|---|---|
 | `models/tomas-jax` | `787c991`, branch `gpu-fast` | the `tomas_jax.fast` reduced model is the microphysics of both linkings (user decision 2026-11-18). `dev`'s `make_step` is built lazily, so `MICRO_ENGINE=full` fails only when used; `settling.h2so4_equilibrium_wt` falls back to `tomas_jax.fast.water` for the Tabazadeh fit | `cannot import tomas_jax.fast` from tomas_fast.py (and the pin check refuses first) |
-| `models/MAM4-JAX` | `46f3cc7` (v0.5.1, `main`) | `MICRO_ENGINE=mam4` only (preset `cesm_mam4`); the commit the AIDE-SAI-link MAM4 runs (1997) used | `mam4_adapter: cannot import mam4_jax` (and the pin check refuses first) |
+| `models/MAM4-JAX` | `46f3cc7` (v0.5.1, `main`) + `patches/mam4-jax-uptkrate.patch` | `MICRO_ENGINE=mam4` only (preset `cesm_mam4`); the commit the AIDE-SAI-link MAM4 runs (1997) used. The patch gives newnuc's KK2002 factor the H2SO4 condensation sink instead of a 1e-3 s-1 placeholder (#17) | `mam4_adapter: cannot import mam4_jax` (and the pin check refuses first) |
 | `models/jax-rrtmgp` | `99d2d71` + `patches/jax-rrtmgp-zenith.patch` | `radiation.py` passes zenith per column, `(nlat, nlon, 1)`; upstream `sw_cell_source` assumes a scalar and broadcasts it against the `(nlat, nlon)` TOA flux | shape blow-up in the SW solve on the first `RAD=1` step |
 
-The patch is one hunk against `99d2d71` and is the only carried modification to
-either dependency; keep it that way, and if upstream takes the fix, delete the
-patch rather than let the two drift. `git apply` refuses a partial application,
+Two patches are carried: one hunk against jax-rrtmgp `99d2d71`, and five hunks
+against MAM4-JAX `46f3cc7` (preset `cesm_mam4` only). Keep them the only carried
+modifications, and if upstream takes a fix, move the pin and delete the patch
+rather than let the two drift. `git apply` refuses a partial application,
 so a failure means the submodule was moved forward and the patch needs
 regenerating against the new commit. Because a gitlink records only a commit,
 the patch CANNOT live as a submodule working-tree edit — that is exactly where
@@ -486,8 +487,7 @@ any directory. What they take from the cwd is the checkpoint they read
   the pre-settling bin shares, which drops the lognormal tails outside
   1.7 nm-17.55 um (mainly coarse mass): 0.034 of starting mass per year in
   AIDE-SAI-link's 1997 no-injection run, booked in the `settle` stage.
-  Known limitations and their fixes (none applied):
-  `docs/MAM4_ENGINE.md`. **Tests** (2026-11-28, 24 h `cesm_numerical`, CCMI
+  Known limitations and their status: `docs/MAM4_ENGINE.md`. **Tests** (2026-11-28, 24 h `cesm_numerical`, CCMI
   2025 schedule, perf switches off, GPUs 2/3): TOMAS on this branch vs
   `origin/main` c947ab6: every array of the final, state, timeseries and frame
   files bit-identical; `PHYS_CFG` differs only by the appended -1. 48 h `cesm_mam4` smoke: finite,
@@ -496,6 +496,15 @@ any directory. What they take from the cwd is the checkpoint they read
   off, GPUs 4/5): 24 h + RESUME to 48 h vs 48 h straight, all 34 arrays of
   the state checkpoint bit-identical. A TOMAS checkpoint cannot be resumed as
   MAM4 (nbins 40 vs 4 is refused).
+  **Fixes before the CCMI MAM4 run (2026-11-28; tests 48 h / 240 h,
+  `cesm_mam4`, CCMI 2025 schedule, perf switches off, GPUs 4-6).** (a) The
+  cut folds the tails outside 1.7 nm-17.55 um into the edge bins: settle stage
+  minus settled mass 5.0e-5 M0 in 48 h before, -1e-16 after, -3e-17 after
+  240 h (settled 1.21e-2 M0 in 240 h). (b) H2SO4 enters the core at 98.0784
+  g/mol (state 98.0); sulfur through the adapter conserved to 4e-16. (c)
+  `patches/mam4-jax-uptkrate.patch` (#17): 48 h N/N0 2.14 -> 2.29, M/M0,
+  H2SO4 burden and AOD550 within 0.1 %, closure <= 1.1e-16. Kept: E3SM mode
+  set (#16), so4_a read as 96 g/mol (#19).
 
 - **RESUME continues the advection's boundary values (2026-11-25).**
   `qfroz` -- the polar-cap freeze target (all levels, |lat| > LAT_FREEZE) and,

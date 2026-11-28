@@ -182,6 +182,8 @@ cd AIDE-SAI
 
 # REQUIRED, not optional: the zenith patch (see below for why it is a separate step)
 git -C models/jax-rrtmgp apply ../../patches/jax-rrtmgp-zenith.patch
+# preset cesm_mam4 only: the MAM4-JAX uptake-rate patch (issue #17)
+git -C models/MAM4-JAX apply ../../patches/mam4-jax-uptkrate.patch
 
 pip install -r requirements.txt
 pip install --upgrade "jax[cuda12]>=0.6.2"   # GPU wheel -- the CPU one cannot do production
@@ -378,7 +380,7 @@ src/            everything that advances the coupled state; flat module names on
   radiation/      radiation.py (RRTMGP + Mie), rad_cache.py / rad_cache_build.py
 models/         git submodules: tomas-jax (gpu-fast 787c991), jax-rrtmgp (99d2d71),
                 jcm-strat (dev f3c2070, with external/jax-gcm 35dc199; jcm_online only)
-patches/        jax-rrtmgp-zenith.patch, applied after `git submodule update --init`
+patches/        jax-rrtmgp-zenith.patch, mam4-jax-uptkrate.patch, applied after `git submodule update --init`
 scripts/        everything that reads a run or builds an input; a run never imports it
   met/            make_bc_climatology.py, regrid_clim_to_grid.py
   radiation/      build_ref_cache.py and the radiation-cache / solar-artifact checks

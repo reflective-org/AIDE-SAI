@@ -1,6 +1,7 @@
 # MAM4-JAX engine (`MICRO_ENGINE=mam4`)
 
-The modal microphysics MAM4-JAX (`models/MAM4-JAX`, `46f3cc7`, v0.5.1) as a third
+The modal microphysics MAM4-JAX (`models/MAM4-JAX`, `46f3cc7`, v0.5.1, plus
+`patches/mam4-jax-uptkrate.patch`) as a third
 microphysics engine beside `tomas_jax.fast` and `full`. Purpose: repeat the CCMI
 runs with only the microphysics changed. Preset `cesm_mam4` = `cesm_numerical` +
 `MICRO_ENGINE=mam4`, `MAM4_PHYS=swap`.
@@ -37,7 +38,8 @@ MAM4-JAX pin change. `PHYS_CFG` records the choice (-1 TOMAS, 0 swap, 1 stock).
 
 1. **Cut** (`modes_to_bins`): each lognormal mode is integrated over the 41 TOMAS
    bin edges (1.70 nm - 17.55 um dry); number with the number lognormal, mass with
-   the mass lognormal. Tails outside the grid are dropped.
+   the mass lognormal. The outer edges are open: the tails below 1.70 nm and
+   above 17.55 um are folded into the first and last bin (since 2026-11-28).
 2. **Settle** (`settling.settle_step`): the TOMAS code, per bin; conserves the bin
    totals to roundoff.
 3. **Refit** (`bins_to_modes`): each settled bin goes back to the modes by their
@@ -45,37 +47,37 @@ MAM4-JAX pin change. `PHYS_CFG` records the choice (-1 TOMAS, 0 swap, 1 stock).
 
 Consequences:
 
-- The tails dropped in step 1 are lost at every step, mainly coarse-mode mass
-  above 17.55 um and Aitken number below 1.7 nm. The loss is booked in the
-  `settle` budget stage, so the budget closes, but it never reaches the bottom face.
+- Each mode's number and mass are conserved by the cut; the `settle` stage equals
+  the bottom-face outflow to roundoff.
 - The refit resets the width, so the narrowing that settling causes is undone and
   the large-particle tail is rebuilt every step.
-- Optics use step 1 only; the cut is exact inside the grid.
+- Optics use step 1 only.
 
-Size: AIDE-SAI-link STATUS.md estimated 0.4 %/yr of mass and ~3 %/yr of number
-(one static step, -3.1e-6 of M and ~2e-5 of N, x 1460). Measured in the 1997
-AIDE-SAI-link runs (settle stage minus bottom outflow): 0.034 of starting mass per
-year without injection (4.1 %/yr summed per step relative to the current burden),
-0.08-0.09 of starting mass with 10 Tg SO2/yr (2.5 %/yr). The loss is front-loaded
-(first ~40 days) while the coarse mode holds a large share of the mass.
+Before the fold (AIDE-SAI-link and the first smoke run here) the tails were dropped
+at every step and booked in the `settle` stage without reaching the bottom face:
+5.0e-5 of starting mass in 48 h on this preset; 0.034 of starting mass per year in
+the 1997 AIDE-SAI-link run without injection.
 
-## Known limitations (none fixed here)
+## Known limitations
 
-| # | limitation | fix | where | effect of fixing |
-|---|---|---|---|---|
-| 1 | KK2002 survival uses an uptake-rate placeholder 1e-3 s-1 (`amicphys.py:1535`), 25-36x the background condensation sink | pass the per-mode sink | MAM4-JAX patch | more new particles in background air; plume nearly unchanged |
-| 2 | refit tail loss (above) | renormalise the bin fractions per mode (~5 lines), or native modal settling | adapter | removes a ~3 %/yr background sink; modal settling would no longer share TOMAS's settling code |
-| 3 | archive coarse sulfate (~400 nm) is below MAM4's 1 um coarse bound; `calcsize` removes coarse number (x0.41 in 1 day) and the particles settle faster: 2.0x TOMAS's settled mass without injection | archive coarse into the accumulation mode, or stratospheric coarse bounds | adapter / MAM4-JAX | large change of the background burden |
-| 4 | H2SO4/SO2 molecular weights differ (98.0/64.066 vs 98.0784/64.0648): -8e-4 of oxidised sulfur | scale at the hand-over | adapter | negligible |
-| 5 | core step 1800 s vs 360 s | `MAM4_DT=360` | knob | unmeasured; more like TOMAS, less like CESM |
-| 6 | no nucleation mode: new particles counted at 12.49 nm vs 1.55 nm; 1997: 7x fewer particles added, net forcing -15 % | add a nucleation mode | MAM4-JAX | large; structural, keep and report |
-| 7 | core water and 115 g/mol sizing (diameter 1.062x the bins') not used by settling/optics | pass core water out | adapter | less comparable with TOMAS |
-| 8 | `MAM4_DT` and the MAM4-JAX commit not in `PHYS_CFG` | append keys | coupling.py | provenance only |
-| 9 | never run on CESM meteorology, 73.8 hPa, CCMI rates, anomaly radiation | smoke runs, CCMI repeat | runs | - |
-| 10 | anomaly-radiation reference `bin_mam4` holds 2.01 % more mass than MAM4's start | binned modal state as reference | coupling.py | removes a step-0 offset in dT_rad |
-| 11 | initial mass: TOMAS 1.0201x, MAM4 1.000x the archive | scale MAM4's start | adapter | directly comparable burdens |
-| 12 | fixed widths; no accumulation-to-coarse transfer | stratospheric mode set | MAM4-JAX | large |
-| 13 | WACCM6's MAM4 mode parameters not checked (no namelist on disk) | obtain atm_in | - | - |
+Rule for fixes (user decision 2026-11-28): fix what biases the result through the
+way MAM4 is coupled here; do not add processes MAM4 lacks to make it more like
+TOMAS.
+
+| # | limitation | status |
+|---|---|---|
+| 1 | KK2002 survival used an uptake-rate placeholder 1e-3 s-1 (`amicphys.py:1535`), 25-36x the background condensation sink | **patched**: `patches/mam4-jax-uptkrate.patch` passes the H2SO4 uptake rate summed over modes, as the Fortran does; carried on the pin until MAM4-JAX takes it (#17) |
+| 2 | refit dropped the tails outside 1.7 nm - 17.55 um | **fixed**: tails folded into the edge bins |
+| 3 | MAM4-JAX ships the E3SM mode set (coarse sigma 1.8, lower bound 1 um); the archive IC/BC comes from CESM2-WACCM6 (coarse sigma 1.2, 0.40 um). `calcsize` removes coarse number (x0.41 in 1 day) and the coarse mode settles faster | **kept**, reported with every MAM4 result (#16) |
+| 4 | H2SO4 molecular weight 98.0 (state) vs 98.0784 (core): -8e-4 of oxidised sulfur | **fixed**: converted at the hand-over (also the swap water) |
+| 5 | core step 1800 s vs 360 s | knob `MAM4_DT=360`; effect unmeasured |
+| 6 | no nucleation mode: new particles counted at 12.49 nm vs 1.55 nm; 1997: 7x fewer particles added, net forcing -15 % | structural, kept |
+| 7 | core water and 115 g/mol sizing (diameter 1.062x the bins') not used by settling/optics | kept: settling and optics shared with TOMAS |
+| 8 | `MAM4_DT` and the MAM4-JAX commit not in `PHYS_CFG` | provenance only |
+| 9 | the archive so4_a is NH4HSO4 (115.107 g/mol) but is read as SO4 (96): +20 % background sulfur, both engines | kept, documented (#19) |
+| 10 | (withdrawn) the radiation reference is not offset: radiation reads number per bin only, equal to 2e-8 at t = 0 | closed (#18) |
+| 11 | initial mass: TOMAS 1.0201x, MAM4 1.000x the archive | kept: the 2 % is TOMAS's discretisation, not a MAM4 bias |
+| 12 | fixed widths; no accumulation-to-coarse transfer | structural, kept |
 
 ## Not reproducible from AIDE-SAI-link
 
