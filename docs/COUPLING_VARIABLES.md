@@ -124,7 +124,7 @@ Advected tracer count = 2·NBINS + 2 (num+mas per bin, plus SO₂, H₂SO₄) = 
   `src/microphysics/tomas_fast.py` and are not in `run_prod.py`'s knob table.
 - `full`: tomas-jax dev `make_step` (needs a dev checkout in the tomas-jax
   slot): `MICRO_DT` (60 s), `MICRO_NCOAG` (1), `MICRO_COAG` (`fixed`),
-  `MICRO_FION` (0), `MICRO_MNFIX_TRIM` (1), `MICRO_MAX_WALL` (300 s abort),
+  `MICRO_FION` (0), `MICRO_MNFIX_TRIM` (1), `MICRO_MAX_WALL` (1000 s abort),
   `MICRO_GPUS` (1). This is also what a bare `coupling.py` runs.
 
 Shared: `ALPHA_COND` (1.0), `CELL_CHUNK` (50000), `TRACER_CHUNK`, `SETTLE`,
