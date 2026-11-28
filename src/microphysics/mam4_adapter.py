@@ -76,7 +76,17 @@ import _paths                      # noqa: E402 -- puts src/ subdirs on sys.path
 import coupling as C               # noqa: E402 -- see IMPORT ORDER above
 import settling                    # noqa: E402
 
-import mam4_jax                                           # noqa: E402
+# models/MAM4-JAX (pinned by the cesm_mam4 preset), or $MAM4_JAX_PATH, found
+# the same way coupling.py finds tomas-jax.
+MAM4_JAX_PATH = C._dep_path('MAM4_JAX_PATH', 'MAM4-JAX')
+try:
+    import mam4_jax                                       # noqa: E402
+except ImportError as _e:
+    raise SystemExit(
+        f"mam4_adapter: cannot import mam4_jax ({_e}).\n"
+        "  Run `git submodule update --init models/MAM4-JAX`, install it, or\n"
+        "  point MAM4_JAX_PATH at a MAM4-JAX checkout.\n"
+        f"  tried: {MAM4_JAX_PATH or '(no candidate directory exists)'}")
 from mam4_jax.coupling import amicphys as _amic           # noqa: E402
 from mam4_jax.physics import newnuc as _nn                # noqa: E402
 from mam4_jax.physics.calcsize import calcsize as _calcsize            # noqa: E402
@@ -170,7 +180,7 @@ def dunne_nuc_mosaic_1box(dtnuc, temp, rh, press, zm, pblh,
                 12.4 nm and the surviving rate is J * exp(nu/dfin - nu/dnuc),
                 with the uptake rate h2so4_uptkrate the glue passes (MAM4-JAX
                 passes a 1e-3 1/s placeholder there, upstream shortcut -- same
-                for stock and swap, flagged in STATUS.md).
+                for stock and swap, flagged in AIDE-SAI-link runs/mam4_dev/STATUS.md).
       mass      each new particle carries the mass of a dplom sphere; the gas
                 removed is that mass (capped at 0.9999 of the available
                 H2SO4). This is how MAM4 books nucleation: the growth from the
@@ -515,7 +525,8 @@ def bins_to_modes(num_bin, mas_bin, fn, fm, num_m, so4_m):
     back to the modes in the proportion they contributed to that bin before
     settling (fn, fm from modes_to_bins), conserving total number and mass per
     cell exactly. On a static state this is the identity up to the lognormal
-    tails that fall outside the 40-bin grid (measured in STATUS.md)."""
+    tails that fall outside the 40-bin grid (measured in AIDE-SAI-link
+    runs/mam4_dev/STATUS.md)."""
     shape = num_bin.shape[1:]
     G = int(np.prod(shape))
     nb = np.asarray(num_bin, np.float64).reshape(C.NBINS, G)
@@ -587,7 +598,7 @@ def describe():
 
 
 # =============================================================================
-# the three hooks driver_mam4.py binds into coupling.py (see STATUS.md patch)
+# the hooks driver_fast.py binds into coupling.py under MICRO_ENGINE=mam4
 # =============================================================================
 def modal_fill(ds_by_var, t, levs, lat_idx=None):
     """aer_fill replacement under AER_SRC=mam4: the archive's modes at h1 hour
@@ -613,7 +624,7 @@ def modal_fill(ds_by_var, t, levs, lat_idx=None):
 # 13.9 s for TOMAS). These are the same formulas on device, jitted, with the
 # per-mode loop kept explicit so the (41, G) intermediates are 0.44 GB each
 # instead of 1.7 GB for a (41, 4, G) block. The numpy versions stay as the
-# reference for runs/mam4_dev/jax_port_test.py.
+# reference for AIDE-SAI-link runs/mam4_dev/jax_port_test.py.
 _LNXK_J = jnp.asarray(_LNXK)
 _S3_J = jnp.asarray(3.0 * ALNSG)                 # (4,) ln-mass width per mode
 _BIN_HOME_J = jnp.asarray(_BIN_HOME)             # (NBINS, 4)
