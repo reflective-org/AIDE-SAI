@@ -66,9 +66,11 @@ would make a slot harder to swap. `README.md` is the orientation;
 default and, more importantly, *why* each one is what it is. Where `docs/`
 disagrees with MANIFEST, MANIFEST is current. Read it before changing physics.
 
-The TOMAS and radiation emulators, the engine A/B harness and the MAM4-JAX
-driver are not part of this repo (yet); an emulator would fill its slot behind
-the existing selector (`MICRO_ENGINE`, `RAD_ENGINE`). (`AER_SRC=mam4`, the default, is unrelated: it
+The TOMAS and radiation emulators and the engine A/B harness are not part of
+this repo (yet); an emulator would fill its slot behind the existing selector
+(`MICRO_ENGINE`, `RAD_ENGINE`). The MAM4-JAX microphysics is in, as
+`MICRO_ENGINE=mam4` (preset `cesm_mam4`, submodule `models/MAM4-JAX`,
+`docs/MAM4_ENGINE.md`). (`AER_SRC=mam4`, the default, is unrelated: it
 bins CESM's MAM4 output fields onto the TOMAS bins.)
 
 ## Layout invariants

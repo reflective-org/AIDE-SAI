@@ -123,6 +123,14 @@ sea salt are not carried, and ions are off.
   the physics-stages table apply: `MICRO_DT` (60 s, must divide the step),
   `MICRO_NCOAG` (1), `MICRO_COAG` (`fixed`), `MICRO_FION` (0), `MICRO_MNFIX_TRIM`
   (1), `MICRO_MAX_WALL` (300 s abort), `MICRO_GPUS` (1), `CELL_CHUNK` (50000).
+- `MICRO_ENGINE=mam4`: MAM4-JAX (`models/MAM4-JAX`, `46f3cc7`) through
+  `src/microphysics/mam4_adapter.py`; only the preset `cesm_mam4` pins the
+  `mam4-jax` slot. The aerosol state is 4 modes, not 40 bins; settling and
+  optics see the modes cut onto the bins ([MAM4_ENGINE.md](./MAM4_ENGINE.md)).
+  Knobs: `MAM4_PHYS` (`swap`, the preset value: Dunne 2016 nucleation and
+  Tabazadeh 1997 water from `tomas_jax.fast`; `stock`: MAM4-JAX as shipped),
+  `MAM4_DT` (1800 s, must divide the step), `MAM4_CELL_CAP` (250000 cells per
+  chunk, memory only). The `MICRO_*` and `FAST_*` knobs are inert.
 - `ALPHA_COND` (H2SO4 accommodation coefficient, 1.0) is read by both engines.
 - `MICRO_SUBSTEPS` is gone and exits if set, so an old command line cannot
   silently mean something else. `N_COAG_SUBSTEPS` serves only the legacy

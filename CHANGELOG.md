@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **MAM4-JAX microphysics engine, `MICRO_ENGINE=mam4`, preset `cesm_mam4`.**
+  MAM4-JAX `46f3cc7` as submodule `models/MAM4-JAX`; adapter
+  `src/microphysics/mam4_adapter.py` from AIDE-SAI-link. Everything but the
+  microphysics is `cesm_numerical`'s. Knobs `--mam4-phys` (`swap`|`stock`),
+  `--mam4-dt`, `--mam4-cell-cap`. `PHYS_CFG` gets an appended `MAM4_PHYS`
+  entry (-1 under TOMAS). TOMAS runs unchanged (24 h smoke vs c947ab6).
+  Limitations: `docs/MAM4_ENGINE.md`.
 - **CCMI schedule 2025-2035, `inputs/injection/ccmi2022_sai_30NS_2025-2035.csv`.**
   From the CCMI injection start (2025): 1.04 ... 7.05 Tg SO2/yr, all at 30N/30S (the
   15N/15S share, 2 x 0.17 Tg/yr in 2034 only, is put at 30N/30S). CI: `test_inj_schedule.py`.
