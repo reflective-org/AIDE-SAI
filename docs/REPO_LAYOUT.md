@@ -17,6 +17,7 @@ AIDE-SAI/
     jax-rrtmgp/      radiative transfer              (99d2d71 + patches/jax-rrtmgp-zenith.patch)
   patches/         patches that must be applied to a submodule
     jax-rrtmgp-zenith.patch
+    mam4-jax-uptkrate.patch   (preset cesm_mam4 only)
   src/             ALL source code needed to advance the coupled state
     _paths.py        import-path setup; also defines REPO_ROOT, MODELS, INPUTS
     run_prod.py      the launcher: applies a preset, verifies its pins, execs driver_fast.py
@@ -29,6 +30,7 @@ AIDE-SAI/
                      met_jcm_online.py + jcm_server.py (MET_SRC=jcm_online: jcm-strat run live;
                      the server runs in jcm-strat's own interpreter, a subprocess)
     microphysics/    tomas_fast.py -- the tomas_jax.fast adapter (MICRO_ENGINE=fast)
+                     mam4_adapter.py -- the MAM4-JAX adapter (MICRO_ENGINE=mam4)
     radiation/       radiation.py -- Mie + RRTMGP -> heating, AOD, ARF; rad_cache.py,
                      rad_cache_build.py -- the per-hour reference cache
     settling/        settling.py -- closed-form gravitational settling
@@ -97,11 +99,12 @@ That is deliberately deferred — see [DEFERRED.md](./DEFERRED.md).
 `models/tomas-jax` and `models/jax-rrtmgp` are git submodules pinned to exact
 commits, so a clone reconstructs the code that produced a result.
 `models/jcm-strat` (with its own nested submodule `external/jax-gcm`) is a third,
-used only by `jcm_online_numerical`. Each preset
+used only by `jcm_online_numerical`; `models/MAM4-JAX` is a fourth, used only by
+`cesm_mam4`. Each preset
 names, per model slot, the checkout that fills it and the commit it must be at
 (`#@submodule SLOT PATH SHA [patch=FILE]`); `run_prod.py` refuses to start when a
 checkout does not match, and points `TOMAS_JAX_PATH` / `RRTMGP_PATH` (and
-`JCM_STRAT_PATH`) at it.
+`JCM_STRAT_PATH`, `MAM4_JAX_PATH`) at it.
 `scripts/validation/test_configs.py` (in CI) checks that every pin equals the
 commit the superproject records.
 
@@ -110,6 +113,7 @@ git clone --recurse-submodules https://github.com/reflective-org/AIDE-SAI.git
 # or, in an existing clone:
 git submodule update --init --recursive
 git -C models/jax-rrtmgp apply ../../patches/jax-rrtmgp-zenith.patch
+git -C models/MAM4-JAX apply ../../patches/mam4-jax-uptkrate.patch   # cesm_mam4 only
 ```
 
 Outside `run_prod.py`, `src/coupling.py` and `src/radiation/radiation.py`

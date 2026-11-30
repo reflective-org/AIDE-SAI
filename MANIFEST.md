@@ -23,8 +23,12 @@ CESM climatology for every non-wind field, `tomas_jax.fast` microphysics,
 semi-Lagrangian transport and RRTMGP + Mie radiation. Every default,
 measurement and caveat below refers to that stack unless it says otherwise.
 
+A second microphysics engine, MAM4-JAX (`MICRO_ENGINE=mam4`, preset
+`cesm_mam4`), runs on the same stack for the TOMAS-vs-MAM4 comparison (§ Code
+state, "MAM4-JAX engine").
+
 Not part of this repo (yet): the TOMAS microphysics emulator and the engine A/B
-harness, the radiation emulator, the MAM4-JAX driver, their training and
+harness, the radiation emulator, their training and
 benchmark scripts, the `linking_plots/` site and the operator-study scripts.
 An emulator would fill its slot behind the existing selector (table below)
 rather than add a new code path.
@@ -37,9 +41,9 @@ The seams that make a slot swappable are deliberate and worth preserving:
 | boundary climatology | `BC_SRC=cesm\|clim` + `CLIM_FILE` | `clim`: monthly CESM means on the model grid (`src/met/bc_clim.py`) |
 | aerosol IC/BC source | `AER_SRC=mam4\|carma` | `mam4` (the default): CESM's MAM4 output fields binned onto the TOMAS bins. This is NOT the MAM4-JAX package |
 | transport | `ADV_SCHEME=sl\|lr\|ffsl\|fast` | `sl`, K=12 |
-| microphysics | `MICRO_ENGINE=fast\|full`, swapped into `coupling.py` by `driver_fast.py` at import instead of branched inside it — which is why the driver is a separate file | `fast`: `tomas_jax.fast` (tomas-jax gpu-fast `787c991`) |
+| microphysics | `MICRO_ENGINE=fast\|full\|mam4`, swapped into `coupling.py` by `driver_fast.py` at import instead of branched inside it — which is why the driver is a separate file | `fast`: `tomas_jax.fast` (tomas-jax gpu-fast `787c991`); `mam4`: MAM4-JAX `46f3cc7` through `src/microphysics/mam4_adapter.py`, 4 modes instead of 40 bins (preset `cesm_mam4` only) |
 | radiation | `RAD_ENGINE=rrtmgp`; `RAD=0` drops it and the `jax-rrtmgp` dependency entirely; `RAD_REF_CACHE` serves the archive-only half of the stage from disk | RRTMGP + Mie (jax-rrtmgp `99d2d71` + patch) |
-| which checkout fills a code slot | `#@submodule` lines in the preset (`TOMAS_JAX_PATH`, `RRTMGP_PATH`, `JCM_STRAT_PATH`) | `models/tomas-jax`, `models/jax-rrtmgp`; `models/jcm-strat` (with its `external/jax-gcm`) for `MET_SRC=jcm_online` only |
+| which checkout fills a code slot | `#@submodule` lines in the preset (`TOMAS_JAX_PATH`, `RRTMGP_PATH`, `JCM_STRAT_PATH`, `MAM4_JAX_PATH`) | `models/tomas-jax`, `models/jax-rrtmgp`; `models/jcm-strat` (with its `external/jax-gcm`) for `MET_SRC=jcm_online` only; `models/MAM4-JAX` for `MICRO_ENGINE=mam4` only |
 
 A new scheme goes in behind one of these selectors; a new combination of
 schemes is a new preset (next section), not a branch.
@@ -56,6 +60,7 @@ hard-coded launcher presets that are visible only by diffing branches.
 |---|---|---|---|---|
 | `cesm_numerical` (default) | CESM2 h1 hourly U/V/OMEGA/T (`MET_SRC=cesm`) | f09, 192 × 288, 24 levels 1.2–143 hPa | `inputs/bc_clim/bc_clim.npz` | the 2-year CESM runs `fast_2yr_inj6_30NS` / `fast_2yr_ctrl`, bit-identically with `ADV_SL_RHONORM=0` and the perf switches off (`RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`; § Code state); with the perf defaults (on) within run-to-run GPU noise; `ADV_SL_RHONORM=1` (default since PR #4, merged into dev 2026-11-24) is a real change, § sl_lr level air mass |
 | `jcm_numerical` | jcm-strat AL7h70, 6-hourly (`MET_SRC=jcm`, `JCM_DIR` at its default `/data/JCM_stripped/jcm-strat/runs/p31/p31_AL7h70`) | T63 Gaussian 96 × 192, 47 levels 1.01–137.8 hPa | `inputs/bc_clim/bc_clim_jcm.npz` (the CESM climatology regridded by `scripts/met/regrid_clim_to_grid.py`) | the 2-year JCM run `jcm_1yr_inj6_30NS`, bit-identically with `ADV_SL_RHONORM=0` and the perf switches off (`RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`); with the perf defaults (on) within run-to-run GPU noise; `ADV_SL_RHONORM=1` (default since PR #4, merged into dev 2026-11-24) is a real change, § sl_lr level air mass |
+| `cesm_mam4` | as `cesm_numerical` | as `cesm_numerical` | as `cesm_numerical` | nothing yet (new 2026-11-28): `cesm_numerical`'s body plus `MICRO_ENGINE=mam4`, `MAM4_PHYS=swap` and the `mam4-jax` slot; the microphysics A/B of the CCMI runs (§ Code state, "MAM4-JAX engine") |
 | `jcm_online_numerical` | jcm-strat AL7h **run live**, 6-hourly (`MET_SRC=jcm_online`; code from the `jcm-strat` slot, `models/jcm-strat` f3c2070; started from the same `JCM_DIR` chain) | as `jcm_numerical` | as `jcm_numerical` | the knob values and pins of the 1-year run `jcm_online_1yr_inj6_30NS` (2026-11-19) — **statistically, not bitwise**: jcm-strat on GPU is not deterministic run to run (§ Code state); that run had `ADV_SL_RHONORM=0` and the perf switches at 0, and their defaults (on) are untested on this linking (`RAD_FAST` adds ~2 GB on the GPU jcm-strat shares) |
 
 All three also set `BC_SRC=clim`, `INIT_BIN=so4`, `ADV_VPOS=1` and, since
@@ -244,11 +249,13 @@ third submodule, `models/jcm-strat`, is needed only by `jcm_online_numerical`;
 | repo | required state | why | symptom if skipped |
 |---|---|---|---|
 | `models/tomas-jax` | `787c991`, branch `gpu-fast` | the `tomas_jax.fast` reduced model is the microphysics of both linkings (user decision 2026-11-18). `dev`'s `make_step` is built lazily, so `MICRO_ENGINE=full` fails only when used; `settling.h2so4_equilibrium_wt` falls back to `tomas_jax.fast.water` for the Tabazadeh fit | `cannot import tomas_jax.fast` from tomas_fast.py (and the pin check refuses first) |
+| `models/MAM4-JAX` | `46f3cc7` (v0.5.1, `main`) + `patches/mam4-jax-uptkrate.patch` | `MICRO_ENGINE=mam4` only (preset `cesm_mam4`); the commit the AIDE-SAI-link MAM4 runs (1997) used. The patch gives newnuc's KK2002 factor the H2SO4 condensation sink instead of a 1e-3 s-1 placeholder (#17) | `mam4_adapter: cannot import mam4_jax` (and the pin check refuses first) |
 | `models/jax-rrtmgp` | `99d2d71` + `patches/jax-rrtmgp-zenith.patch` | `radiation.py` passes zenith per column, `(nlat, nlon, 1)`; upstream `sw_cell_source` assumes a scalar and broadcasts it against the `(nlat, nlon)` TOA flux | shape blow-up in the SW solve on the first `RAD=1` step |
 
-The patch is one hunk against `99d2d71` and is the only carried modification to
-either dependency; keep it that way, and if upstream takes the fix, delete the
-patch rather than let the two drift. `git apply` refuses a partial application,
+Two patches are carried: one hunk against jax-rrtmgp `99d2d71`, and five hunks
+against MAM4-JAX `46f3cc7` (preset `cesm_mam4` only). Keep them the only carried
+modifications, and if upstream takes a fix, move the pin and delete the patch
+rather than let the two drift. `git apply` refuses a partial application,
 so a failure means the submodule was moved forward and the patch needs
 regenerating against the new commit. Because a gitlink records only a commit,
 the patch CANNOT live as a submodule working-tree edit — that is exactly where
@@ -461,6 +468,43 @@ any directory. What they take from the cwd is the checkpoint they read
 `validate_radiation.py` drops its figure.
 
 ## Code state — why the defaults are what they are
+
+- **MAM4-JAX engine, `MICRO_ENGINE=mam4` (2026-11-28, user decision).**
+  Ported from AIDE-SAI-link to repeat the CCMI runs with only the
+  microphysics changed. `src/microphysics/mam4_adapter.py` (copied unchanged
+  apart from its import path) fills the aerosol seam in `coupling.py`
+  (`AER_NROWS=4`, `AER_FILL_FN`, `aer_to_bins`, `aer_settle`); meteorology,
+  transport, SO2 chemistry, settling code, optics and radiation are
+  `cesm_numerical`'s. State: 4 modes x (number, SO4 at 96 g/mol); core step
+  1800 s (`MAM4_DT`), 12 per 6 h step, OH block-averaged onto them (SO2 loss
+  per step identical to TOMAS). **`MAM4_PHYS=swap` is the preset value**: the
+  Dunne 2016 nucleation rate and Tabazadeh 1997 water from `tomas_jax.fast`
+  replace MAM4's Vehkamaki 2002 rate (clamped to T >= 230.15 K) and Koehler
+  water (none below RH 0.35), so the A/B isolates the modal representation;
+  `stock` is selectable and has never run on the grid. `PHYS_CFG` gets one
+  appended entry: -1 for TOMAS engines, 0 swap, 1 stock. Settling and optics
+  cut the modes onto the 40 bins; after settling the modes are refit from
+  the pre-settling bin shares, which drops the lognormal tails outside
+  1.7 nm-17.55 um (mainly coarse mass): 0.034 of starting mass per year in
+  AIDE-SAI-link's 1997 no-injection run, booked in the `settle` stage.
+  Known limitations and their status: `docs/MAM4_ENGINE.md`. **Tests** (2026-11-28, 24 h `cesm_numerical`, CCMI
+  2025 schedule, perf switches off, GPUs 2/3): TOMAS on this branch vs
+  `origin/main` c947ab6: every array of the final, state, timeseries and frame
+  files bit-identical; `PHYS_CFG` differs only by the appended -1. 48 h `cesm_mam4` smoke: finite,
+  budget closure <= 5e-16 per step, N/N0 2.14, M/M0 0.9989, 121 s wall
+  (TOMAS: 267 s for 24 h; shared GPUs, indicative). RESUME (perf switches
+  off, GPUs 4/5): 24 h + RESUME to 48 h vs 48 h straight, all 34 arrays of
+  the state checkpoint bit-identical. A TOMAS checkpoint cannot be resumed as
+  MAM4 (nbins 40 vs 4 is refused).
+  **Fixes before the CCMI MAM4 run (2026-11-28; tests 48 h / 240 h,
+  `cesm_mam4`, CCMI 2025 schedule, perf switches off, GPUs 4-6).** (a) The
+  cut folds the tails outside 1.7 nm-17.55 um into the edge bins: settle stage
+  minus settled mass 5.0e-5 M0 in 48 h before, -1e-16 after, -3e-17 after
+  240 h (settled 1.21e-2 M0 in 240 h). (b) H2SO4 enters the core at 98.0784
+  g/mol (state 98.0); sulfur through the adapter conserved to 4e-16. (c)
+  `patches/mam4-jax-uptkrate.patch` (#17): 48 h N/N0 2.14 -> 2.29, M/M0,
+  H2SO4 burden and AOD550 within 0.1 %, closure <= 1.1e-16. Kept: E3SM mode
+  set (#16), so4_a read as 96 g/mol (#19).
 
 - **RESUME continues the advection's boundary values (2026-11-25).**
   `qfroz` -- the polar-cap freeze target (all levels, |lat| > LAT_FREEZE) and,

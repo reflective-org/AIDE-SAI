@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **MAM4-JAX microphysics engine, `MICRO_ENGINE=mam4`, preset `cesm_mam4`.**
+  MAM4-JAX `46f3cc7` as submodule `models/MAM4-JAX`; adapter
+  `src/microphysics/mam4_adapter.py` from AIDE-SAI-link. Everything but the
+  microphysics is `cesm_numerical`'s. Knobs `--mam4-phys` (`swap`|`stock`),
+  `--mam4-dt`, `--mam4-cell-cap`. `PHYS_CFG` gets an appended `MAM4_PHYS`
+  entry (-1 under TOMAS). TOMAS runs unchanged (24 h smoke vs c947ab6).
+  Limitations: `docs/MAM4_ENGINE.md`.
+- **MAM4 engine fixes before the CCMI MAM4 run (2026-11-28).** Adapter: the
+  mode-to-bin cut folds the lognormal tails outside 1.7 nm-17.55 um into the
+  edge bins (they were dropped and booked as settling: 5e-5 of M0 in 48 h);
+  H2SO4 enters the core at its own molecular weight (98.0784 vs 98.0, -8e-4 of
+  oxidised sulfur). MAM4-JAX: `patches/mam4-jax-uptkrate.patch` on the pin gives
+  the KK2002 survival factor the H2SO4 condensation sink instead of a 1e-3 s-1
+  placeholder (#17). Kept and tracked: E3SM mode set vs CESM2-WACCM6 (#16),
+  so4_a molecular weight (#19).
 - **Per-site injection schedule.** `INJ_SO2_SCHED_FILE` also reads
   `year_offset,tg_so2_yr@<lat>,...`: each site latitude gets its own yearly rate
   (e.g. ARISE-SAI-1.5: 30S, 15S, 15N, 30N). Refused with `INJ_LAT != 0`,
