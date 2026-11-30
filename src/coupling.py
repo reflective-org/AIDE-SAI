@@ -541,14 +541,25 @@ INJ_MIRROR = os.environ.get('INJ_MIRROR', '0') != '0'
 # run start, constant within the year, last row held after the list ends. Same
 # geometry knobs (INJ_LAT/LON/HPA/ZONAL/MIRROR). Mutually exclusive with
 # INJ_SO2_TG_YR so a run has one source of truth for its rate.
+# A per-site file (columns tg_so2_yr@<lat>) gives each site latitude its own yearly
+# rate (e.g. ARISE-SAI-1.5: 30S, 15S, 15N, 30N); the file then sets the latitudes,
+# so INJ_LAT and INJ_MIRROR must stay at their defaults. LON/HPA/ZONAL still apply.
 INJ_SO2_SCHED_FILE = os.environ.get('INJ_SO2_SCHED_FILE', '')
 INJ_SO2_SCHED = None
+INJ_SO2_SITES = None   # per-site schedule: site latitudes (deg N); INJ_SO2_SCHED is (year, site)
 if INJ_SO2_SCHED_FILE:
     import inj_schedule
     if INJ_SO2_TG_YR != 0.0:
         raise SystemExit("coupling: INJ_SO2_SCHED_FILE and INJ_SO2_TG_YR are mutually "
                          "exclusive -- the schedule sets the rate; leave INJ_SO2_TG_YR at 0")
-    INJ_SO2_SCHED = inj_schedule.load(INJ_SO2_SCHED_FILE)
+    if inj_schedule.is_per_site(INJ_SO2_SCHED_FILE):
+        if INJ_MIRROR or INJ_LAT != 0.0 or INJ_H2SO4_TG_YR != 0.0:
+            raise SystemExit("coupling: a per-site INJ_SO2_SCHED_FILE sets the injection "
+                             "latitudes -- leave INJ_LAT at 0, INJ_MIRROR at 0 and "
+                             "INJ_H2SO4_TG_YR at 0")
+        INJ_SO2_SITES, INJ_SO2_SCHED = inj_schedule.load_sites(INJ_SO2_SCHED_FILE)
+    else:
+        INJ_SO2_SCHED = inj_schedule.load(INJ_SO2_SCHED_FILE)
 # The scenario as one array, for the state ckpt (so a RESUME cannot cross scenarios)
 # and for every output file (so a sweep's npz says which scenario produced it -- the
 # filename TAG is a label the user chose, not evidence). APPEND-ONLY: the RESUME
@@ -558,10 +569,14 @@ INJ_CFG = np.array([INJ_SO2_TG_YR, INJ_H2SO4_TG_YR, INJ_LAT, INJ_LON, INJ_HPA,
                     float(INJ_ZONAL), float(INJ_MIRROR),
                     # schedule: row count and CRC32 of the rates (0, 0 = none)
                     float(0 if INJ_SO2_SCHED is None else len(INJ_SO2_SCHED)),
-                    0.0 if INJ_SO2_SCHED is None else inj_schedule.checksum(INJ_SO2_SCHED)])
+                    0.0 if INJ_SO2_SCHED is None else
+                    inj_schedule.checksum(INJ_SO2_SCHED) if INJ_SO2_SITES is None else
+                    inj_schedule.checksum_sites(INJ_SO2_SITES, INJ_SO2_SCHED),
+                    # per-site schedule: number of sites (0 = total-rate schedule or none)
+                    float(0 if INJ_SO2_SITES is None else len(INJ_SO2_SITES))])
 INJ_CFG_KEYS = np.array(['INJ_SO2_TG_YR', 'INJ_H2SO4_TG_YR', 'INJ_LAT',
                          'INJ_LON', 'INJ_HPA', 'INJ_ZONAL', 'INJ_MIRROR',
-                         'INJ_SCHED_N', 'INJ_SCHED_CRC'])
+                         'INJ_SCHED_N', 'INJ_SCHED_CRC', 'INJ_SCHED_NSITE'])
 SETTLE_ENABLE = os.environ.get('SETTLE', '1') != '0'
 # Size the settling particle as the WET H2SO4/H2O droplet (Tabazadeh composition,
 # Tang density) instead of the dry SO4 core. ON by default as of 2026-08-03;
@@ -2432,11 +2447,11 @@ def main():
         def _airm(j):
             return DP[k_inj] / GRAV * area[j]                  # kg air per cell
 
-        def _inj_increment(tg_yr):
+        def _inj_increment(tg_yr, rows=None):
             # kg species/yr -> per-step mixing-ratio increment at the inj cell(s)
             rate = tg_yr * 1e9 / (365.0 * 86400.0)             # kg species / s
             a = np.zeros((nlev, nlat, nlon))
-            for _j, _frac in _rows:
+            for _j, _frac in (_rows if rows is None else rows):
                 if INJ_ZONAL:
                     # split this row's share equally over the ring's nlon cells
                     a[k_inj, _j, :] += (rate * _frac / nlon) * STEP_SEC / _airm(_j)
@@ -2444,19 +2459,43 @@ def main():
                     a[k_inj, _j, i_inj] += (rate * _frac) * STEP_SEC / _airm(_j)
             return jnp.asarray(a)
 
-        _latlbl = (f"lat {lat[j_inj]:+.1f}" if len(_rows) == 1 else
-                   f"lat {lat[j_inj]:+.1f} & {lat[j_mir]:+.1f} (mirrored, 50/50)")
+        # per-site schedule: one row per site latitude, each with its own rate
+        if INJ_SO2_SITES is not None:
+            _site_j = [int(np.argmin(np.abs(lat - s))) for s in INJ_SO2_SITES]
+            if len(set(_site_j)) != len(_site_j):
+                raise SystemExit(f"coupling: per-site schedule latitudes {INJ_SO2_SITES.tolist()} "
+                                 "snap to the same grid row")
+
+        def _sched_increment(r):
+            # r: total rate (float) or per-site rates (tuple, INJ_SO2_SITES order)
+            if INJ_SO2_SITES is None:
+                return _inj_increment(r)
+            tot = sum(r)
+            return _inj_increment(tot, [(j, x / tot) for j, x in zip(_site_j, r)] if tot > 0 else [])
+
+        if INJ_SO2_SITES is not None:
+            _latlbl = "sites lat " + ", ".join(f"{lat[j]:+.1f}" for j in _site_j)
+            _airlbl = "cell air mass " + ", ".join(f"{_airm(j):.2e}" for j in _site_j) + " kg"
+        else:
+            _latlbl = (f"lat {lat[j_inj]:+.1f}" if len(_rows) == 1 else
+                       f"lat {lat[j_inj]:+.1f} & {lat[j_mir]:+.1f} (mirrored, 50/50)")
+            _airlbl = f"cell air mass {_airm(j_inj):.2e} kg"
         loc = (f"{PLEV_PA[k_inj]/100:.1f} hPa, {_latlbl}, "
                f"{'zonal ring' if INJ_ZONAL else f'lon {lon[i_inj]:.1f}'} "
-               f"(cell air mass {_airm(j_inj):.2e} kg)")
+               f"({_airlbl})")
         if INJ_SO2_TG_YR > 0:
             inj_dq = _inj_increment(INJ_SO2_TG_YR)
             print(f"  SAI injection: {INJ_SO2_TG_YR:g} Tg SO2/yr at {loc}", flush=True)
-        if INJ_SO2_SCHED is not None:
+        if INJ_SO2_SCHED is not None and INJ_SO2_SITES is None:
             # the year's increment is built at its first step (see the step loop)
             print(f"  SAI injection: yearly schedule {INJ_SO2_SCHED_FILE} "
                   f"(Tg SO2/yr by model year: {', '.join(f'{r:g}' for r in INJ_SO2_SCHED)}; "
                   f"last held) at {loc}", flush=True)
+        if INJ_SO2_SITES is not None:
+            print(f"  SAI injection: yearly per-site schedule {INJ_SO2_SCHED_FILE} "
+                  f"({len(INJ_SO2_SCHED)} years x {len(INJ_SO2_SITES)} sites, last held; "
+                  f"totals by model year: {', '.join(f'{r:.3g}' for r in INJ_SO2_SCHED.sum(1))} "
+                  f"Tg SO2/yr) at {loc}", flush=True)
         if INJ_H2SO4_TG_YR > 0:
             inj_dq_h2so4 = _inj_increment(INJ_H2SO4_TG_YR)
             print(f"  SAI injection: {INJ_H2SO4_TG_YR:g} Tg H2SO4/yr (gas, ad-hoc) "
@@ -2994,12 +3033,16 @@ def main():
         if INJ_SO2_SCHED is not None:
             # yearly schedule: rebuild the increment when the year's rate changes;
             # it0 is hours since the run start, so a RESUME picks up the right year
-            _r = inj_schedule.rate_at(INJ_SO2_SCHED, it0)
+            _r = (inj_schedule.rate_at(INJ_SO2_SCHED, it0) if INJ_SO2_SITES is None
+                  else inj_schedule.site_rates_at(INJ_SO2_SCHED, it0))
             if _r != inj_sched_rate:
                 inj_sched_rate = _r
-                inj_dq = _inj_increment(_r)
+                inj_dq = _sched_increment(_r)
+                _rtxt = (f"{_r:g} Tg SO2/yr" if INJ_SO2_SITES is None else
+                         ", ".join(f"{s:+.1f}: {x:g}" for s, x in zip(INJ_SO2_SITES, _r))
+                         + f" (total {sum(_r):.4g}) Tg SO2/yr")
                 print(f"  SAI injection: from model hour {it0} (schedule year "
-                      f"{it0 // inj_schedule.HOURS_PER_YEAR}): {_r:g} Tg SO2/yr", flush=True)
+                      f"{it0 // inj_schedule.HOURS_PER_YEAR}): {_rtxt}", flush=True)
         if inj_dq is not None:
             so2 = so2 + inj_dq
             inj_cum += float((inj_dq * A_j).sum())

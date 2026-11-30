@@ -33,6 +33,11 @@ Fig. 2b at the integer-year ticks (read error ~0.3 Tg/yr). Use with
 (2.13, 2.29, 2.72), so that the aerosol in 2030 includes the earlier injection
 as in CCMI; same options. `ccmi2022_sai_30NS_2025-2035.csv`: 2025 (CCMI injection start) to
 2035, all at 30N/30S (15N/15S ignored; 2 x 0.17 Tg/yr in 2034 in CCMI); same options.
+`arise_sai15_mean10_2035-2070.csv`: per-site SO2 injection (30.6S, 15.6S, 15.6N,
+30.6N) of ARISE-SAI-1.5 (CESM2-WACCM6, Richter et al. 2022), mean of the 10
+members' controller logs in github.com/dan-visioni/feedback_suite @ daac0b7;
+written by `scripts/injection/make_arise_schedule.py`. Use with
+`--inj-zonal 0 --inj-lon 180 --inj-hpa 43.19` and the default `--inj-lat 0 --inj-mirror 0`.
 
 ## `cache/` (gitignored)
 
