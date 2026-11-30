@@ -969,7 +969,10 @@ any directory. What they take from the cwd is the checkpoint they read
   the parsed rates are stamped into `inj_cfg` (`INJ_SCHED_N`, `INJ_SCHED_CRC`);
   a RESUME under a changed file is refused. A one-row schedule of 6.0 is
   bit-identical to `INJ_SO2_TG_YR=6` (the increment is built by the same
-  `_inj_increment`).
+  `_inj_increment`). A per-site file (`tg_so2_yr@<lat>` columns, added
+  2026-11-30 for ARISE-SAI-1.5) gives each latitude row its own rate; the file
+  sets the latitudes, so `INJ_LAT`, `INJ_MIRROR` and `INJ_H2SO4_TG_YR` must stay
+  0. `inj_cfg` gains `INJ_SCHED_NSITE`.
 - Diagnostic core window is **symmetric**, `-1` per end → 1.6–121.5 hPa, 22/24
   levels on f09 (1.2–125.5 hPa, 45/47 on JCM), excluding exactly the two levels
   the reservoir is written into.

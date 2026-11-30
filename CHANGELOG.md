@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Per-site injection schedule.** `INJ_SO2_SCHED_FILE` also reads
+  `year_offset,tg_so2_yr@<lat>,...`: each site latitude gets its own yearly rate
+  (e.g. ARISE-SAI-1.5: 30S, 15S, 15N, 30N). Refused with `INJ_LAT != 0`,
+  `INJ_MIRROR=1` or `INJ_H2SO4_TG_YR > 0`, and when two sites snap to one row.
+  `inj_cfg` gains `INJ_SCHED_NSITE` (0 for a total-rate schedule); the CRC covers
+  latitudes and rates. Total-rate schedules are unchanged.
+- **ARISE-SAI-1.5 schedule, `inputs/injection/arise_sai15_mean10_2035-2070.csv`.**
+  10-member mean of the per-site rates in the feedback_suite controller logs
+  (daac0b7); 1.04 Tg SO2/yr in 2035 to 3.80 in 2042. Script:
+  `scripts/injection/make_arise_schedule.py`. CI: `test_inj_schedule.py`.
 - **CCMI schedule 2025-2035, `inputs/injection/ccmi2022_sai_30NS_2025-2035.csv`.**
   From the CCMI injection start (2025): 1.04 ... 7.05 Tg SO2/yr, all at 30N/30S (the
   15N/15S share, 2 x 0.17 Tg/yr in 2034 only, is put at 30N/30S). CI: `test_inj_schedule.py`.
