@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 import inj_schedule as S  # noqa: E402
@@ -22,11 +24,11 @@ def check(label, ok):
     failed += not ok
 
 
-def refused(text):
+def refused(text, loader=S.load):
     with tempfile.NamedTemporaryFile('w', suffix='.csv', delete=False) as f:
         f.write(text)
     try:
-        S.load(f.name)
+        loader(f.name)
     except SystemExit:
         return True
     return False
@@ -57,6 +59,32 @@ check("bad header refused", refused("year,rate\n0,1\n"))
 check("gap in year_offset refused", refused("year_offset,tg_so2_yr\n0,1\n2,1\n"))
 check("negative rate refused", refused("year_offset,tg_so2_yr\n0,-1\n"))
 check("empty schedule refused", refused("year_offset,tg_so2_yr\n"))
+
+# per-site format (ARISE-SAI-1.5, 10-member mean)
+fa = REPO / "inputs/injection/arise_sai15_mean10_2035-2070.csv"
+check("total-rate files are not per-site", not S.is_per_site(f))
+check("ARISE schedule is per-site", S.is_per_site(fa))
+lats, ra = S.load_sites(fa)
+check("ARISE sites are 30.6S, 15.6S, 15.6N, 30.6N", lats.tolist() == [-30.6, -15.6, 15.6, 30.6])
+check("ARISE schedule has 36 years x 4 sites", ra.shape == (36, 4))
+check("ARISE 2035 is 0.5205 at 15S and 15N only", ra[0].tolist() == [0.0, 0.5205, 0.5205, 0.0])
+check("ARISE 2042 total is 3.80 Tg SO2/yr", round(float(ra[7].sum()), 2) == 3.80)
+check("site rates step at hour 8760",
+      S.site_rates_at(ra, Y - 1) == tuple(ra[0]) and S.site_rates_at(ra, Y) == tuple(ra[1]))
+check("last site row held", S.site_rates_at(ra, 99 * Y) == tuple(ra[-1]))
+check("site checksum differs when one site rate changes",
+      S.checksum_sites(lats, ra) != S.checksum_sites(lats, ra + (np.arange(ra.size) == 5).reshape(ra.shape) * 1e-6))
+check("site checksum differs when latitudes are swapped",
+      S.checksum_sites(lats, ra) != S.checksum_sites(lats[::-1], ra))
+check("per-site file refused by the total-rate loader", refused(fa.read_text()))
+check("per-site: bad latitude refused",
+      refused("year_offset,tg_so2_yr@95\n0,1\n", S.load_sites))
+check("per-site: repeated latitude refused",
+      refused("year_offset,tg_so2_yr@15,tg_so2_yr@15\n0,1,1\n", S.load_sites))
+check("per-site: negative rate refused",
+      refused("year_offset,tg_so2_yr@15,tg_so2_yr@-15\n0,1,-1\n", S.load_sites))
+check("per-site: gap refused",
+      refused("year_offset,tg_so2_yr@15\n0,1\n2,1\n", S.load_sites))
 
 print("inj_schedule:", "OK" if not failed else f"{failed} FAILED")
 sys.exit(1 if failed else 0)
