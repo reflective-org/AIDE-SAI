@@ -40,14 +40,20 @@ constant ~1770 kg/m3 (pure sulfate). Nothing beyond (num, mas) is stored.
 Initialization: CESM MAM4 modal aerosol (num_a{1,2,3}, so4_a{1,2,3}) is binned
 onto the 40-bin TOMAS grid via per-mode dry log-normal distributions.
 
-Open vertical boundaries (same rationale as ../advection/fct_openbc.py): the
-top N_BC_TOP and bottom N_BC_BOT band levels are reset every coupling step to
-the hourly CESM MAM4 aerosol binned onto the TOMAS grid. These reservoirs
-carry the net effect of all the physics outside/off in this MVP (emissions, nucleation,
-condensation, wet removal), giving a flux-through system instead of a sealed
-one. The polar caps (|lat| > LAT_FREEZE) are likewise refreshed from MAM4 every
-step rather than frozen at the IC. Number and mass are always pinned as a
-consistent (Nk, Mk) pair from the same binning, never rescaled separately.
+Open vertical boundaries (same rationale as ../advection/fct_openbc.py). Under
+the default BC_EDGE=open (gases BC_GAS=flux) the top and bottom faces are open:
+air entering the band carries the reservoir concentration (qfroz, refreshed
+every step from the boundary source -- hourly CESM MAM4 binned onto the TOMAS
+grid, or the BC_SRC=clim climatology), air leaving it carries the model's own
+concentration, and the edge levels stay prognostic. BC_EDGE=clamp restores the
+older scheme that resets the top N_BC_TOP and bottom N_BC_BOT levels to the
+reservoir every step. The reservoir carries the net effect of the physics
+outside the band (emissions, nucleation, condensation, wet removal), giving a
+flux-through system instead of a sealed one. The polar caps (|lat| > LAT_FREEZE)
+are stirred zonally to one well-mixed cell per level under the default
+ADV_POLAR=zonal; only ADV_POLAR=freeze pins them to the reservoir. Number and
+mass are always taken as a consistent (Nk, Mk) pair from the same binning,
+never rescaled separately.
 NO global mass fixer: with open boundaries the burden legitimately changes.
 
 SAI extension (2026-07-16): the model now carries the full SO2 -> H2SO4 -> SO4
@@ -61,7 +67,8 @@ source chain and a gravitational-settling sink.
     step start so the pulse is advected + oxidized within the same step.
   * CHEMISTRY+MICRO (MICRO=full, the default): per cell, the tomas-jax chain
     so2_chemistry -> nucleation -> coagulation -> condensation -- SO2+OH ->
-    H2SO4 (Sun et al. 2022 Troe rate, OH from CESM's hourly OH field), H2SO4
+    H2SO4 (Sun et al. 2022 Troe rate, OH from a cos(SZA) curve under the default
+    OH_SZA=1, CESM's hourly OH field under OH_SZA=0), H2SO4
     nucleation (Riccobono+Dunne) and condensation (PPM) forced by CESM
     RELHUM. Coagulation uses the FORTRAN-equivalent ADAPTIVE Euler solver
     (see the import note: make_step's fixed-substep coag is unstable after
@@ -2346,8 +2353,10 @@ def main():
           f"init N burden(sum num)={float(num.sum()):.3e}, "
           f"M burden(sum mas)={float(mas.sum()):.3e}", flush=True)
 
-    # polar freeze target; starts at the IC and is refreshed from MAM4 at the
-    # end of each step (so a step advects against its own end-hour polar values)
+    # boundary reservoir: inflow concentration at the open top/bottom faces (and
+    # the polar target under ADV_POLAR=freeze); starts at the IC and is refreshed
+    # from the boundary source at the end of each step (so a step advects against
+    # its own end-hour values)
     # (gases ride along in the same stack: rows 2*NBINS and 2*NBINS+1)
     qfroz = jnp.concatenate([num, mas, so2[None], h2so4[None]], axis=0)  # (ntr,nlev,nlat,nlon)
     # apply the bottom-face aerosol inflow scaling to step 0 as well (the per-step

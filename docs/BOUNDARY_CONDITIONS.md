@@ -13,7 +13,7 @@ CESM-free long runs; the design below is what was implemented.
 | dependence | consumer | fields |
 |---|---|---|
 | initial condition | `bin_mam4(t=0)`, `read_gases(t=0)` | num/so4_a{1,2,3}, dgnumwet, SO2, H2SO4 |
-| open-BC slabs (per step) | top/bottom band levels | same as IC |
+| open-face inflow reservoir `qfroz` (per step) | flux entering at the top/bottom faces (`BC_EDGE=clamp`: reset of the edge levels) | same as IC |
 | polar-cap rows of `qfroz` (per step) | the vertical faces only (the caps themselves are stirred, below) | same as IC |
 | water vapour | RH (`MET_RH=liq`: over liquid from Q, T, p), wet optics and settling | Q |
 | radiation column (per call) | `radiation.py` | Q, O3, CH4 on every native level; FLDS/FLNS/FSDS/FSNS (surface T and albedo), PS, TS |
@@ -64,13 +64,14 @@ They are gitignored: build them with the two scripts into `inputs/bc_clim/`
 
 **Bottom (150 hPa on the CESM grid, `P_HI_HPA`).** Two roles, separable:
 * *outflow* — settling exits through an open bottom face (`settling.py`),
-  independent of any reservoir. Advective export into the pinned bottom slab is
-  likewise absorbed by the reset.
+  independent of any reservoir. Under the default `BC_EDGE=open` (gases
+  `BC_GAS=flux`) advective export also leaves through the face at the model's
+  own concentration; the edge levels are prognostic, not reset.
 * *inflow* — tropical upwelling carries (nearly aerosol-free, SO2-bearing)
-  tropospheric air into the band. A climatology-pinned bottom slab represents
-  this; `BC_BOT_AER` scales its aerosol (default 1.0). A true flux BC (inflow
-  at climatological concentration where OMEGA < 0, free outflow where
-  OMEGA > 0) remains a possible upgrade.
+  tropospheric air into the band. Where air enters, the face flux carries the
+  climatological reservoir concentration (`qfroz`, refreshed every step);
+  `BC_BOT_AER` scales its aerosol (default 1.0). `BC_EDGE=clamp` restores the
+  older pinned slab that resets the edge levels every step.
 
 **Top (1 hPa).** Effectively aerosol-free (MAM4 so4 there is seven orders below
 its 13 hPa value); nothing interesting crosses it except number in the
