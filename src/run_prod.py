@@ -55,8 +55,10 @@ ADV_VPOS=1 -- VERTICAL POSITIVITY LIMITER, set by every preset. Without it the
   CREATES number.
 
 TO RESUME after a crash/kill: re-run with the same preset, tag and scenario plus
---resume 1. It picks up coupled_state_<TAG>_ckpt.npz (validated bit-exact). A
-RESUME onto a checkpoint with a different injection scenario or grid is refused.
+--resume 1. It picks up coupled_state_<TAG>_ckpt.npz: the aerosol and gas state
+of the resumed run is bit-identical to an uninterrupted one (2026-11-25, after the
+qfroz fix; MANIFEST.md). A RESUME onto a checkpoint with a different injection
+scenario or grid is refused.
 """
 import argparse
 import os
@@ -97,6 +99,7 @@ KNOBS = [
  ("run", "--frame3d",      "FRAME3D",      None,   "0|1", "1 = write the full 3-D state + per-cell size statistics + TOA fields after EVERY step to frames3d/step_<s>.npz (~480 MB/step, ~700 GB/yr)"),
  ("run", "--frame3d-every", "FRAME3D_EVERY", None,  "N",   "write frames3d only every N-th step (output-only; N coprime to 4 rotates the UTC hour)"),
  ("run", "--ckpt-every-frames", "CKPT_EVERY_FRAMES", None, "N", "write the state checkpoint every N frames (output cadence only)"),
+ ("run", "--ckpt-async",   "CKPT_ASYNC",   None,   "0|1", "perf: snapshot the _ckpt arrays to host and write them in a background thread (default 1 since 2026-11-23; 0 = synchronous writes, the old default)"),
  ("run", "--frame-levels", "FRAME_LEVELS", None,   "probe|all",
                                                           "'probe' (default) = one PROBE_HPA level; 'all' adds a "
                                                           "zonal-mean frame at every level (+1.1 GB/yr) and unlocks "
@@ -119,9 +122,11 @@ KNOBS = [
  ("inj", "--inj-lon",      "INJ_LON",      "180.0", "degE", "injection longitude (ignored when --inj-zonal 1)"),
  ("inj", "--inj-zonal",    "INJ_ZONAL",    "1",    "0|1", "1 = spread around the whole latitude ring, 0 = single cell"),
  ("inj", "--inj-mirror",   "INJ_MIRROR",   "0",    "0|1", "release at BOTH +lat and -lat, total split 50/50 (not doubled)"),
+ ("inj", "--inj-so2-sched", "INJ_SO2_SCHED_FILE", None, "PATH", "yearly SO2 schedule CSV: TOTAL Tg SO2/yr (year_offset,tg_so2_yr) or per site (year_offset,tg_so2_yr@<lat>,...; then leave --inj-lat 0, --inj-mirror 0) per 365-day model year from the run start, annual steps, last row held; replaces --inj-so2 (mutually exclusive); see inputs/injection/"),
  # ---- aerosol source / initial condition ----
  ("aer", "--aer-src",      "AER_SRC",      None,   "mam4|carma", "IC/BC reservoir source (default mam4)"),
  ("aer", "--init-bin",     "INIT_BIN",     None,  "so4|dgnum", "how MAM4 modes are binned onto TOMAS"),
+ ("aer", "--mam4-bin-device", "MAM4_BIN_DEVICE", None, "0|1", "perf: run bin_mode's erf part (INIT_BIN=so4) on the device as eager jax ops, no host round trip (default 1 since 2026-11-23; 0 = numpy, the old default)"),
  ("aer", "--init-sigma",   "INIT_SIGMA",   None,   "S",   "override the log-normal mode width used for binning"),
  ("aer", "--carma-file",   "CARMA_FILE",   None,   "PATH", "CARMA reservoir file (AER_SRC=carma)"),
  ("aer", "--carma-frame",  "CARMA_FRAME",  None,   "N",   "time index into the CARMA file"),
@@ -148,7 +153,7 @@ KNOBS = [
  ("phys", "--rad",         "RAD",          None,   "0|1", "radiation on/off"),
  ("phys", "--rad-every",   "RAD_EVERY",    None,   "N",   "coupling steps between radiation calls"),
  ("phys", "--rad-mode",    "RAD_MODE",     None,   "anomaly|full|flux", "heating-rate definition (flux = one solve, no feedback)"),
- ("phys", "--rad-t-feedback", "RAD_T_FEEDBACK", None, "0|1", "0 (default) = microphysics, settling, RH and the radiation optics all see the CESM temperature; dT_rad and the heating rate are diagnostics, and dT_rad enters only the perturbed call's emission temperature (anomaly mode's Planck damping). 1 = the old closed loop: T_met + dT_rad everywhere"),
+ ("phys", "--rad-t-feedback", "RAD_T_FEEDBACK", None, "0|1", "0 (default, all presets) = microphysics, settling, RH, OH and the radiation optics all see the met source's temperature; dT_rad and the heating rate are diagnostics, and dT_rad enters only the band temperature of the perturbed radiation call (its emission and gas absorption: the Planck damping). 1 = the opt-in closed column loop: T_met + dT_rad everywhere (winds stay prescribed)"),
  ("phys", "--rad-solar",   "RAD_SOLAR",    None,   "instant|window|window_ins|window2|window2_ins|window_blend|dither|window_gq", "solar geometry per radiation call: window_gq = shortwave at the Gauss nodes of the sunlit part of the interval, longwave once (default); instant = the sun at the call hour held for the interval (the pre-2026-11-17 default, bit-identical to earlier runs; leaves the dusk/dawn stripes in dT_rad); window / window_ins / window2 / window2_ins / window_blend / dither = experimental variants (docs/RADIATION_ARTIFACT_EXPLORATION.md)"),
  ("phys", "--rad-solar-alpha", "RAD_SOLAR_ALPHA", None, "A", "window_blend weight in [0, 1]: cos(zenith) = (1-A) x sunlit-mean + A x energy-weighted (default 0.53, fitted)"),
  ("phys", "--rad-solar-nodes", "RAD_SOLAR_NODES", None, "N", "window_gq solves per radiation call, at the Gauss nodes of the sunlit part of the interval (default 3)"),
@@ -161,12 +166,14 @@ KNOBS = [
  ("chem", "--oh-substeps", "OH_SUBSTEPS",  None,   "N",   "OH samples per coupling step"),
  ("chem", "--n-coag-substeps", "N_COAG_SUBSTEPS", None, "N", "forward-Euler coag substeps (legacy MICRO=coag path)"),
  # ---- microphysics engine selection ----
- ("engine", "--micro-engine", "MICRO_ENGINE", None, "fast|full|emulator",
+ ("engine", "--micro-engine", "MICRO_ENGINE", None, "fast|full|emulator|mam4",
                                                           "which engine advances the run (default fast = tomas_jax.fast, "
                                                           "tomas-jax gpu-fast; full = tomas-jax dev make_step, which needs a "
                                                           "preset whose tomas-jax slot is a dev checkout; emulator = the TOMAS "
-                                                          "emulator, microphysics/tomas_emulator.py: the cs_b student network on "
-                                                          "every cell + tomas_jax.fast on the top --emu-phys-top cells by sulfur)"),
+                                                          "emulator, microphysics/tomas_emulator.py: a student network on "
+                                                          "every cell + tomas_jax.fast on the top --emu-phys-top cells by sulfur; "
+                                                          "mam4 = MAM4-JAX modal microphysics, 4 modes instead of 40 bins, which "
+                                                          "needs the mam4-jax slot: preset cesm_mam4)"),
  ("engine", "--emu-student", "EMU_STUDENT", None, "PATH", "MICRO_ENGINE=emulator: the student network checkpoint (cs_b final.pt)"),
  ("engine", "--emu-ckpt",   "EMU_CKPT",     None,   "PATH", "MICRO_ENGINE=emulator: the teacher (growth) checkpoint the adapter loads alongside the student (main_g03 stage_K24.pt)"),
  ("engine", "--emu-norm",   "EMU_NORM",     None,   "PATH", "MICRO_ENGINE=emulator: state/forcing normalisation of the networks (foundation_mlp180 norm_stats.npz)"),
@@ -185,6 +192,10 @@ KNOBS = [
  ("engine", "--emu-chem-gas", "EMU_CHEM_GAS", None, "relax|nuc|net|switch|split", "MICRO_ENGINE=emulator: end-of-step gas H2SO4 in project_chem. relax (module default) = one 6-h production/sink relaxation at the step-mean OH; nuc = replay of TOMAS-fast's own 360-s operator-split gas steps incl. Dunne nucleation uptake (the *_ctm_emulated and jcm_emulated_* presets); net = the network's gas; switch = relax except nucleating cells; split = nuc without the nucleation uptake (diagnostic)"),
  ("engine", "--emu-phys-chunks", "EMU_PHYS_CHUNKS", None, "N", "MICRO_ENGINE=emulator: run the routed physics cells in N chunks sorted by coagulation cost (module default 1; emulated presets 4)"),
  ("engine", "--sm-attn",    "SM_ATTN",      None,   "sdpa|tri|manual", "MICRO_ENGINE=emulator: student attention kernel. sdpa (default) = cuDNN; tri = packed block-diagonal Triton kernel, forward 0.43 -> 0.26 s, NOT bit-identical (2e-4 of attention outputs 1 ulp off; 10 d: N burden <= 0.002 %)"),
+ ("engine", "--mam4-phys", "MAM4_PHYS", None, "swap|stock", "MICRO_ENGINE=mam4: the physics set inside the MAM4 core. swap (default) = Dunne 2016 nucleation rate + Tabazadeh 1997 water uptake, the tomas_jax.fast functions, so MAM4 and TOMAS share nucleation rate, water and chemistry; stock = MAM4-JAX as shipped (Vehkamaki 2002 nucleation, Koehler water uptake)"),
+ ("engine", "--mam4-dt", "MAM4_DT", None, "s", "MICRO_ENGINE=mam4: inner MAM4 core step (default 1800 s, CAM's physics step; must divide the 6 h coupling step)"),
+ ("engine", "--mam4-cell-cap", "MAM4_CELL_CAP", None, "N", "MICRO_ENGINE=mam4: grid cells per jitted chunk (default 250000; memory only, cannot change results)"),
+ ("engine", "--micro-wrap-device", "MICRO_WRAP_DEVICE", None, "0|1", "perf: MICRO_ENGINE=fast adapter (microphysics/tomas_fast.py) does its unit conversion, transposes, consistency clip and OH field on the device, no host round trip for num/mas (not bit-identical: device reductions/ordering give ~1e-12 rel diffs in a few cells, within run-to-run GPU noise; default 1 since 2026-11-23, not used under FAST_MULTIGPU on >1 device; 0 = numpy, the old default)"),
  # ---- meteorology source ----
  ("met", "--met-src",      "MET_SRC",      None,   "cesm|file|jcm|jcm_online|emu", "where U/V/OMEGA/T come from (set by the preset): cesm = the hourly CESM h1 archive; jcm = a jcm-strat run directory (--jcm-dir), 6-hourly, and the model GRID with it (T63 Gaussian 96x192, JCM's native levels in the band; needs --clim-file on that grid, scripts/met/regrid_clim_to_grid.py); jcm_online = the same fields and grid from the jcm-strat AL7h model integrated LIVE beside this one (src/met/jcm_server.py, a subprocess under --jcm-py on the same GPU; code from the jcm-strat slot), started from the --jcm-dir chain's 1 January checkpoint; file = step-end frames in MET_DIR (the seam for an emulated dycore). Everything else (Q, gases, reservoirs, the radiation column below the band) comes from --bc-src"),
  ("met", "--jcm-dir",      "JCM_DIR",      None,   "PATH", "MET_SRC=jcm|jcm_online: the jcm-strat run directory (default /data/JCM_stripped/jcm-strat/runs/p31/p31_AL7h70, the AL7h chain); read-only. jcm_online reads only its 1 January checkpoints, their last output frame and the template segment's output (for the grid)"),
@@ -214,6 +225,9 @@ KNOBS = [
  ("adv", "--adv-sl-rho",   "ADV_SL_RHO",   None,   "0|1", "SL flux vertical, lie split only: carry the air mass 1 - dt div(v) through the horizontal step (strang always does; default 0)"),
  ("adv", "--adv-sl-split", "ADV_SL_SPLIT", None,   "lie|strang", "SL flux vertical: strang (default) = V/2 H V/2 with the air mass carried (second-order face flux); lie = H then V (first order at the open face)"),
  ("adv", "--adv-sl-jac",   "ADV_SL_JAC",   None,   "0|1", "SL flux vertical: 1 (default) = air mass from the Jacobian of the departure map and the bookkeeping remainder returned through the faces; 0 = Eulerian 1 - dt div(v) and the global column fixer"),
+ ("adv", "--adv-sl-rhonorm", "ADV_SL_RHONORM", None, "0|1", "SL: 1 (default since PR #4, merged into dev 2026-11-24) = rescale each level's air mass after the horizontal step so the level total is conserved, which stops the per-level fixer imprinting a drift (uniform q: +2%% at 1.24 hPa in 10 days -> 1e-4); 0 = every run made before PR #4 reached dev (2026-11-24), including the 2-year runs"),
+ ("adv", "--adv-sl-fixlog", "ADV_SL_FIXLOG", None,  "0|1", "SL diagnostic: 1 = log what the level and column mass fixers corrected every sub-step (results unchanged; default 0)"),
+ ("adv", "--adv-sl-device-resample", "ADV_SL_DEVICE_RESAMPLE", None, "0|1", "perf: SL time-resample of the step winds on the device (same float32 formula, bit-identical; engages for float32 winds, prints ENGAGED/not engaged once; default 1 since 2026-11-23; 0 = numpy, the old default)"),
  ("adv", "--adv-sl-vorder", "ADV_SL_VORDER", None, "linear|cubic", "SL: vertical gather order (default linear)"),
  ("adv", "--adv-cfl",      "ADV_CFL",      None,   "X",   "horizontal CFL target (production 0.5)"),
  ("adv", "--adv-passive",  "ADV_PASSIVE",  None,   "0|1", "TEST: advect ONE total-sulfate tracer (+ the two gases) and rescale every bin by the cell's mass ratio (frozen per-cell shape); score against the same run with 0"),
@@ -226,18 +240,20 @@ KNOBS = [
  # ---- radiation gases / chunking ----
  ("rad", "--co2-ppm",      "CO2_PPM",      None,   "ppm", "background CO2 for RRTMGP"),
  ("rad", "--n2o-ppb",      "N2O_PPB",      None,   "ppb", "background N2O for RRTMGP"),
- ("rad", "--rad-lat-chunk", "RAD_LAT_CHUNK", None, "N",   "latitude rows per radiation chunk (GPU memory)"),
+ ("rad", "--rad-lat-chunk", "RAD_LAT_CHUNK", None, "N",   "latitude rows per radiation chunk (GPU memory; default 96 for the chunk loop, 192 for the RAD_FAST path; an explicit value sets both)"),
+ ("rad", "--rad-fast",     "RAD_FAST",     None,   "auto|0|1", "perf: radiation fast path (one lat chunk, SW on sunlit columns only, g-point batching, exact minor-gas scan, no cloud optics; window_gq too). Default auto (since 2026-11-23): on where validated (1 GPU, wet optics, RAD_SOLAR=window_gq, the normal solve), else the chunk loop, decided per radiation driver and stated in the header; 1 = force (refuses anything else); 0 = the chunk loop (the old default)"),
  # ---- radiation engine / reference cache (docs/RADIATION.md) ----
- ("rad", "--rad-engine",   "RAD_ENGINE",   None,   "rrtmgp|radem", "which engine solves the radiation (rrtmgp = the physics; radem = the window_gq aerosol-increment emulator, f09 only, RAD_MODE=anomaly: SW + LW increment nets and the Planck-damping net, no RRTMGP call)"),
+ ("rad", "--rad-engine",   "RAD_ENGINE",   None,   "rrtmgp|radem", "which engine solves the EVOLVED radiation call (rrtmgp = the physics; radem = the window_gq aerosol-increment emulator, one checkpoint per grid, RAD_MODE=anomaly: SW + LW increment nets and the Planck-damping net, no RRTMGP call)"),
  ("rad", "--radem-ckpt",   "RADEM_CKPT",   None,   "DIR",  "RAD_ENGINE=radem: directory with sw.npz lw.npz pl.npz (gen2: /data/tomas-jax-output/radem_gen2_20261119)"),
  ("rad", "--radem-hr-guard", "RADEM_HR_GUARD", None, "K/DAY", "RAD_ENGINE=radem: a call above this max|heating| (or non-finite) is recomputed serially and both printed per term; then stop (default 100; 0 = off)"),
  ("rad", "--radem-retry",    "RADEM_RETRY",    None, "0|1",   "RAD_ENGINE=radem: 1 = after the guard's serial recompute passes, continue on it (each retry counted in the log)"),
  ("rad", "--radem-phys-fallback", "RADEM_PHYS_FALLBACK", None, "K/DAY", "RAD_ENGINE=radem: a step whose radem max|heating| exceeds this (or is non-finite) uses the RRTMGP solve instead, logged + counted (0 = off)"),
  ("rad", "--radem-mufeat", "RADEM_MUFEAT", None,   "0|1",  "RAD_ENGINE=radem: log(mu) and 1/(mu+0.02) SW inputs; gen2 needs 1"),
  ("rad", "--rad-ref-interp-h", "RAD_REF_INTERP_H", None, "H", "RAD_ENGINE=radem: re-bin the MAM4 reference aerosol every H hours and interpolate between (0 = every step; emulated presets 24, 0.001 % rms)"),
- ("rad", "--rad-ref-cache", "RAD_REF_CACHE", None, "PATH|0", "per-archive-hour cache of the reference-aerosol solve and the clear-sky fields (default inputs/cache/rad_ref; bit-identical on a hit, computes+stores on a miss; 0 = off)"),
+ ("rad", "--rad-ref-cache", "RAD_REF_CACHE", None, "PATH|0", "per-archive-hour cache of the reference-aerosol solve and the clear-sky fields (default inputs/cache/rad_ref; bit-identical on a hit, computes+stores on a miss; 0 = off; always off under MET_SRC=jcm_online)"),
  ("rad", "--rad-sample-every", "RAD_SAMPLE_EVERY", None, "N", "write rad_sample_<TAG>_s<step>.npz (evolved bins, dT_rad, hour) every N radiation steps -- training data for a radiation emulator, not part of this repo (0 = off)"),
- # ---- memory / performance (numerically irrelevant) ----
+ # ---- memory / performance (numerically irrelevant; the perf switches that are
+ #      not bit-identical, e.g. MICRO_WRAP_DEVICE, live in their stage's group) ----
  ("perf", "--cell-chunk",  "CELL_CHUNK",   None,   "N",   "cells per microphysics vmap batch"),
  ("perf", "--tracer-chunk", "TRACER_CHUNK", None,  "N",   "tracers per advection batch (0 = all 82 at once)"),
  # ---- input data locations ----
@@ -282,13 +298,14 @@ GROUPS = [
 # No shell evaluation, no includes: a preset is read the same way everywhere.
 # ---------------------------------------------------------------------------
 SLOT_ENV = {"tomas-jax": "TOMAS_JAX_PATH", "jax-rrtmgp": "RRTMGP_PATH",
-            "jcm-strat": "JCM_STRAT_PATH"}
+            "jcm-strat": "JCM_STRAT_PATH", "mam4-jax": "MAM4_JAX_PATH"}
 # Slots only some linkings use: slot -> (knob, the values that need it). A preset
 # pins such a slot exactly when its knob takes one of those values, and never
 # otherwise, so a linking that does not run jcm-strat neither needs the
 # submodule checked out nor names a commit it does not use. Every other slot is
 # pinned by every preset (scripts/validation/test_configs.py).
-SLOT_NEEDED_IF = {"jcm-strat": ("MET_SRC", {"jcm_online"})}
+SLOT_NEEDED_IF = {"jcm-strat": ("MET_SRC", {"jcm_online"}),
+                  "mam4-jax": ("MICRO_ENGINE", {"mam4"})}
 
 
 def slots_needed(values):
@@ -304,9 +321,9 @@ def slots_needed(values):
 # in a preset would silently change behaviour (DEBUG=0 turns debugging ON).
 PRESET_FORBIDDEN = {
     "INJ_SO2_TG_YR", "INJ_H2SO4_TG_YR", "INJ_HPA", "INJ_LAT", "INJ_LON",
-    "INJ_ZONAL", "INJ_MIRROR", "N_HOURS", "N_DAYS", "OUT_TAG", "RESUME", "H0",
+    "INJ_ZONAL", "INJ_MIRROR", "INJ_SO2_SCHED_FILE", "N_HOURS", "N_DAYS", "OUT_TAG", "RESUME", "H0",
     "MICRO_SUBSTEPS", "OH_SUBSTEPS", "DEBUG", "PROFILE", "DUMP_PREMICRO",
-    "INIT_SIGMA", "TOMAS_JAX_PATH", "RRTMGP_PATH", "JCM_STRAT_PATH",
+    "INIT_SIGMA", "TOMAS_JAX_PATH", "RRTMGP_PATH", "JCM_STRAT_PATH", "MAM4_JAX_PATH",
 }
 KNOB_NAMES = {row[2] for row in KNOBS}
 # Knobs whose value is a path. In a preset a relative one is relative to the
@@ -453,7 +470,7 @@ def build_parser():
             if grp != key:
                 continue
             g.add_argument(flag, default=None, metavar=metavar,
-                           help=f"{helptext}  [{env}"
+                           help=f"{helptext}  [{env}".replace("%", "%%")
                                 + (f"; launcher default {preset}]" if preset is not None else "]"))
     return p
 

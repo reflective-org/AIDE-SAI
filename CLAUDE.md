@@ -10,12 +10,17 @@ slot — meteorology (`MET_SRC`), boundary climatology (`BC_SRC`), transport
 (`ADV_SCHEME`), aerosol microphysics (`MICRO_ENGINE`), settling, radiation
 (`RAD_ENGINE`) — and each slot is filled by a numerical scheme today, or by a
 learned emulator later. The meteorology is prescribed (one-way: the winds are
-read and the circulation never responds); aerosol, radiation and microphysics
-are interactively coupled. Under `RAD_T_FEEDBACK=1` the radiative heating from
-the model's own aerosol accumulates into the temperature the microphysics, the
-settling and the next radiation call see; the default is `RAD_T_FEEDBACK=0`,
-where T_met drives them and `dT_rad` and the heating rate (`hr_kday`) are
-diagnostics (`dT_rad` only damps, via the emission temperature).
+read and the circulation never responds). **Every shipped linking is one-way
+throughout:** meteorology → aerosol → radiation, and nothing the radiation
+computes reaches the aerosol, the chemistry or the circulation. The default
+`RAD_T_FEEDBACK=0` (all presets) has T_met drive the microphysics, settling,
+RH, OH and optics; `dT_rad` and the heating rate (`hr_kday`) are diagnostics,
+and `dT_rad` enters only the band temperature of the radiation's own next
+perturbed solve (it damps itself there). The one opt-in loop is
+`RAD_T_FEEDBACK=1`, where that heating accumulates into the temperature the
+microphysics, settling, RH, OH and the next radiation call see; no preset sets
+it, and even then the winds stay prescribed. Do not describe the model as
+closed-loop or interactively coupled.
 
 **A linking is a preset, not a branch.** `configs/<name>.env` fixes which
 coupled model runs: the knob values that differ between linkings and, via
@@ -66,11 +71,12 @@ Emulators fill their slots behind the existing selectors (2026-11-23, docs/EMULA
 `RAD_ENGINE=radem` (the window_gq aerosol-increment emulator, `src/radiation/radem.py`; one
 checkpoint per grid, the nets take fixed-length columns) and `MET_SRC=emu` (the JCM emulator P2@200
 stepped in the loop, `src/met/met_emu.py`, vendored model code in `src/atmos/aide_atmos/`), used by
-the presets `cesm_met_emulated`, `cesm_emulated` and `jcm_met_emulated`. Judge an emulator change by
-a coupled A/B against the numerical preset's runs (30 days, then the 2-year benchmark), never by a
-one-step score alone. The engine A/B harness, the training samplers and the MAM4-JAX driver are not
-part of this repo. (`AER_SRC=mam4`, the default, is unrelated: it bins CESM's MAM4 output fields
-onto the TOMAS bins.)
+the `*_emulated*` presets (`cesm_ctm_emulated`, `jcm_ctm_emulated` and `jcm_emulated_p2` are the
+current ones). Judge an emulator change by a coupled A/B against the numerical preset's runs (30 days,
+then the 2-year benchmark), never by a one-step score alone. The MAM4-JAX microphysics is in, as
+`MICRO_ENGINE=mam4` (preset `cesm_mam4`, submodule `models/MAM4-JAX`, `docs/MAM4_ENGINE.md`). The
+engine A/B harness and the emulator training samplers are not part of this repo. (`AER_SRC=mam4`,
+the default, is unrelated: it bins CESM's MAM4 output fields onto the TOMAS bins.)
 
 ## Layout invariants
 

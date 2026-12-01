@@ -30,32 +30,54 @@ coupling: other dycores, emulated ones included, and other aerosol schemes
 > Read the standing caveats in [MANIFEST.md](./MANIFEST.md) before you quote any
 > number from it.
 
-## One-way and closed-loop coupling
+## Coupling: one-way in every shipped linking
 
-A linking couples two things to different degrees, and the difference matters
-when you read the output.
+**No shipped linking closes a feedback loop.** Information flows one way, from
+the meteorology to the aerosol and from the aerosol to the radiation. Nothing
+the radiation computes reaches the aerosol or the circulation. Read the
+radiative output (heating rate, AOD550, ARF) as the response of a fixed
+circulation to the aerosol, not of a climate that adjusts to it.
 
-**The meteorology is one-way.** Winds (U, V, OMEGA) and temperature are *read*
-from the meteorology source, and nothing the aerosol does ever changes them.
-The circulation therefore never responds: no self-lofting, no change in
-Brewer-Dobson ascent, nothing sent back to the dycore. Two shipped linkings
-read a finished dycore run (CESM2 history files, or a completed jcm-strat run).
-The third, `jcm_online_numerical`, runs the jcm-strat model alongside the
-coupler (`MET_SRC=jcm_online`), but it still only sends winds and temperature
-one way. Closing this loop needs a dycore that runs alongside the coupler and
-takes the aerosol heating as a forcing. The live jcm-strat server is where a
-heating term would go back; an emulated dycore behind the `MET_SRC` seam is
-the other planned way.
+**Meteorology → aerosol.** Winds (U, V, OMEGA) and temperature are *read* from
+the meteorology source, and nothing the aerosol does ever changes them. The
+circulation never responds: there is no self-lofting, no change in
+Brewer-Dobson ascent, and nothing is sent back to the dycore. Two shipped
+linkings read a finished dycore run (CESM2 history files, or a completed
+jcm-strat run). The third, `jcm_online_numerical`, runs jcm-strat live beside
+the coupler (`MET_SRC=jcm_online`), but its line protocol only *requests*
+frames (`hello`, `frame`, `quit`) and has no message that hands anything back.
+Running a dycore live is what would make this loop closable, not what closes
+it. Closing it needs a dycore that takes the aerosol heating as a forcing: a
+heating message added to the live jcm-strat server, or an emulated dycore
+behind the `MET_SRC` seam. The live jcm-strat also nudges u, v and T to ERA5
+below 400 hPa and nudges the QBO, which would damp part of any such response.
 
-**Aerosol, microphysics and radiation are coupled to each other.** Inside the
-prescribed meteorology the model's own aerosol sets the optics, and the optics
-heat the layer. Under the presets' setting (`RAD_T_FEEDBACK=0`) that heating is
-a diagnostic (`hr_kday`, `dT_rad`): the microphysics, settling, RH and the
-optics all see the meteorology's T, and the integrated `dT_rad` enters only the
-radiation's emission temperature. Under `RAD_T_FEEDBACK=1` the loop closes: the
-heating accumulates into the temperature that the microphysics, settling and
-the next radiation call all see. In the band, aerosol is made and removed
-inside the model:
+**Aerosol → radiation.** The model's own aerosol sets the optics, and RRTMGP
+turns them into a heating rate (`hr_kday`), AOD550 and ARF. Under the presets'
+`RAD_T_FEEDBACK=0` that heating goes nowhere else. The microphysics, settling,
+RH, the OH number density and the optics all use the meteorology's T. The
+heating accumulates in `dT_rad`, which enters only the band temperature of the
+radiation's own next perturbed solve: its longwave emission (the Planck
+damping that bounds `dT_rad`) and its temperature-dependent gas absorption.
+So `hr_kday` and ARF include the radiative response to `dT_rad`, not only the
+aerosol's direct effect, but nothing reaches the aerosol. This holds for `RAD_MODE=anomaly` (the default) and `full`;
+`RAD_MODE=flux` makes one solve at the meteorology's T, `dT_rad` stays 0 and
+no ARF is computed (see [docs/RADIATION.md](./docs/RADIATION.md)). Nothing
+radiative reaches the chemistry either: OH is prescribed, so the aerosol does
+not dim its own oxidant.
+
+**The one opt-in loop.** `RAD_T_FEEDBACK=1`, which no preset sets, adds
+`dT_rad` to the temperature that the microphysics, settling, RH, OH and the
+next radiation call (optics included) see. That closes
+aerosol → heating → T → aerosol in the column. It was the behaviour of this
+model's predecessor before 2026-11-17 and has never been the default in this
+repository (see `MANIFEST.md`). Even with it on, the winds stay prescribed, so
+the circulation still does not respond.
+
+In the band, aerosol is made by the injection and the microphysics and removed
+by settling and transport out of the band. The polar caps (|lat| > 80°) and,
+under `BC_EDGE=clamp`, the top and bottom slabs are reset from the
+climatology every step, so they act as prescribed sources and sinks too:
 
 ```
 met source ──► U, V, OMEGA ───────► transport (semi-Lagrangian, sl K=12)
@@ -65,17 +87,22 @@ BC_SRC=clim├─► Q ─────────────────► RH
  CESM clim)├─► SO2, H2SO4 ────────► gas-phase IC/BC
            └─► O3, CH4, surface ──► radiation column
 
-  SOURCE  continuous SO2 injection    SO2 ─OH─► H2SO4 ─► nucleation/condensation
-  SINK    gravitational settling out of the band bottom (no wet removal)
+  SOURCE  SO2 injection (constant, or a yearly schedule: INJ_SO2_SCHED_FILE),
+          optionally direct H2SO4 (INJ_H2SO4_TG_YR)
+          SO2 ─OH─► H2SO4 ─► nucleation/condensation   (OH prescribed)
+  SINK    gravitational settling out of the band bottom, transport out of the
+          band (no wet removal); polar caps and clamped edges reset each step
   OPTICS  RRTMGP + Mie on the wet H2SO4/H2O droplet ──► heating, AOD550, ARF_toa
 
-  DEFAULT       aerosol ─► optics ─► heating rate (hr_kday), a diagnostic;
-  (open)        microphysics, settling, RH and optics see the met source's T
-  CLOSED LOOP   only under RAD_T_FEEDBACK=1:
+  ALL PRESETS   met source ─► aerosol ─► optics ─► hr_kday, dT_rad, AOD550, ARF
+  (one-way)     diagnostics only; microphysics, settling, RH, OH and optics see
+                the met source's T; dT_rad feeds only the next radiation solve
+  OPT-IN LOOP   RAD_T_FEEDBACK=1 (no preset sets it):
                 aerosol ─► optics ─► heating ─► dT accumulates into T
                     ▲                                    │
-                    └──── microphysics + settling ◄───────┘
-  NOT CLOSED    U, V, OMEGA are the met source's throughout
+                    └── microphysics, settling, RH, OH ◄──┘
+  NEVER CLOSED  U, V, OMEGA come from the met source throughout; no linking
+                sends anything back to the dycore
 ```
 
 **State.** 40 TOMAS bins × (number, dry SO4 mass) plus 2 gas tracers = 82
@@ -109,16 +136,18 @@ A change that makes a slot harder to swap needs saying so in its PR.
 
 | preset | meteorology | grid | climatology (`CLIM_FILE`) | provenance |
 |---|---|---|---|---|
-| [`cesm_numerical`](./configs/cesm_numerical.env) (default) | CESM2 h1 hourly U/V/OMEGA/T (`MET_SRC=cesm`) | f09, 192 × 288, 24 levels 1.2–143 hPa | `inputs/bc_clim/bc_clim.npz`, monthly 1996–2014 CESM means | reproduces the 2-year runs `fast_2yr_inj6_30NS` and `fast_2yr_ctrl` (2026-11-18/19) bit-identically |
-| [`jcm_numerical`](./configs/jcm_numerical.env) | jcm-strat AL7h70, 6-hourly (`MET_SRC=jcm`) | T63 Gaussian, 96 × 192, 47 levels 1.0–137.8 hPa | `inputs/bc_clim/bc_clim_jcm.npz`, the same climatology regridded onto the JCM grid | reproduces the 2-year run `jcm_1yr_inj6_30NS` (2026-11-18..20) bit-identically |
-| [`jcm_online_numerical`](./configs/jcm_online_numerical.env) | jcm-strat AL7h **run live** beside the coupler, 6-hourly (`MET_SRC=jcm_online`; `models/jcm-strat` f3c2070) | as `jcm_numerical` | as `jcm_numerical` | the knob values and pins of the 1-year run `jcm_online_1yr_inj6_30NS` (2026-11-19). **Not bit-reproducible**: jcm-strat on GPU is not deterministic run to run, so this linking is validated statistically (`scripts/validation/validate_jcm_online.py`), never bitwise |
+| [`cesm_numerical`](./configs/cesm_numerical.env) (default) | CESM2 h1 hourly U/V/OMEGA/T (`MET_SRC=cesm`) | f09, 192 × 288, 24 levels 1.2–143 hPa | `inputs/bc_clim/bc_clim.npz`, monthly 1996–2014 CESM means | reproduces the 2-year runs `fast_2yr_inj6_30NS` and `fast_2yr_ctrl` (2026-11-18/19) bit-identically with `ADV_SL_RHONORM=0` and the perf switches off (`RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`; the perf switches default on since 2026-11-23, within run-to-run GPU noise; `ADV_SL_RHONORM` defaults to 1 since PR #4 (dev, 2026-11-24), which removes a transport drift those runs carry, see `MANIFEST.md`) |
+| [`jcm_numerical`](./configs/jcm_numerical.env) | jcm-strat AL7h70, 6-hourly (`MET_SRC=jcm`) | T63 Gaussian, 96 × 192, 47 levels 1.0–137.8 hPa | `inputs/bc_clim/bc_clim_jcm.npz`, the same climatology regridded onto the JCM grid | reproduces the 2-year run `jcm_1yr_inj6_30NS` (2026-11-18..20) bit-identically with `ADV_SL_RHONORM=0` and the perf switches off (`RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`) |
+| [`cesm_mam4`](./configs/cesm_mam4.env) | as `cesm_numerical` | as `cesm_numerical` | as `cesm_numerical` | new 2026-11-28, no reference run: `cesm_numerical` with the MAM4-JAX microphysics (`MICRO_ENGINE=mam4`, `MAM4_PHYS=swap`), for the TOMAS-vs-MAM4 comparison; see [docs/MAM4_ENGINE.md](./docs/MAM4_ENGINE.md) |
+| [`jcm_online_numerical`](./configs/jcm_online_numerical.env) | jcm-strat AL7h **run live** beside the coupler, 6-hourly (`MET_SRC=jcm_online`; `models/jcm-strat` f3c2070) | as `jcm_numerical` | as `jcm_numerical` | the knob values and pins of the 1-year run `jcm_online_1yr_inj6_30NS` (2026-11-19). **Not bit-reproducible**: jcm-strat on GPU is not deterministic run to run, so this linking is validated statistically (`scripts/validation/validate_jcm_online.py`), never bitwise. That run had `ADV_SL_RHONORM=0` and the perf switches at 0; their defaults (on) are untested on this linking |
 
 All three linkings share the rest of the stack. Microphysics is `tomas_jax.fast`
 (`MICRO_ENGINE=fast`, tomas-jax `gpu-fast` 787c991). Transport is
 semi-Lagrangian, `sl` K=12. Radiation is RRTMGP + Mie (jax-rrtmgp 99d2d71 plus
 `patches/jax-rrtmgp-zenith.patch`), with `RAD_SOLAR=window_gq` at 3 nodes,
 trailing, `RAD_MODE=anomaly` and `RAD_T_FEEDBACK=0`. RH is computed over liquid
-(`MET_RH=liq`), with `INIT_BIN=so4` and `ADV_VPOS=1`. The JCM linkings take
+(`MET_RH=liq`), with `INIT_BIN=so4` and `ADV_VPOS=1`. Every preset also writes the
+full 3-D state every 21 steps (`FRAME3D=1 FRAME3D_EVERY=21`, output-only). The JCM linkings take
 water vapour from the climatology (`MET_Q=bc`, the default), because jcm-strat
 is dry. A dry run of each preset with its runs' scenario resolves to the knob
 values those run logs recorded.
@@ -153,6 +182,8 @@ cd AIDE-SAI
 
 # REQUIRED, not optional: the zenith patch (see below for why it is a separate step)
 git -C models/jax-rrtmgp apply ../../patches/jax-rrtmgp-zenith.patch
+# preset cesm_mam4 only: the MAM4-JAX uptake-rate patch (issue #17)
+git -C models/MAM4-JAX apply ../../patches/mam4-jax-uptkrate.patch
 
 pip install -r requirements.txt
 pip install --upgrade "jax[cuda12]>=0.6.2"   # GPU wheel -- the CPU one cannot do production
@@ -292,7 +323,7 @@ Each run writes into its launch directory:
 | `coupled_frames_<TAG>.npz` | probe-level snapshots every `FRAME_EVERY` hours (24 by default) |
 | `coupled_timeseries_<TAG>.npz` | per-step scalar diagnostics (burdens, AOD550, ARF) and budget terms |
 | `coupled_state_<TAG>_ckpt.npz` | restart checkpoint, with `_frames_`/`_timeseries_` twins (`--resume 1` picks it up) |
-| `frames3d/step_<s>.npz` | only with `--frame3d 1`: full 3-D state per step (~480 MB each; thin with `--frame3d-every`) |
+| `frames3d/step_<s>.npz` | full 3-D state (~480 MB per file on f09). Every preset writes it every 21 steps (`FRAME3D=1 FRAME3D_EVERY=21`, ~33 GB/yr on f09); `--frame3d 0` turns it off |
 
 From the run directory:
 
@@ -349,7 +380,7 @@ src/            everything that advances the coupled state; flat module names on
   radiation/      radiation.py (RRTMGP + Mie), rad_cache.py / rad_cache_build.py
 models/         git submodules: tomas-jax (gpu-fast 787c991), jax-rrtmgp (99d2d71),
                 jcm-strat (dev f3c2070, with external/jax-gcm 35dc199; jcm_online only)
-patches/        jax-rrtmgp-zenith.patch, applied after `git submodule update --init`
+patches/        jax-rrtmgp-zenith.patch, mam4-jax-uptkrate.patch, applied after `git submodule update --init`
 scripts/        everything that reads a run or builds an input; a run never imports it
   met/            make_bc_climatology.py, regrid_clim_to_grid.py
   radiation/      build_ref_cache.py and the radiation-cache / solar-artifact checks
@@ -392,7 +423,7 @@ These are not part of it:
 
 - the engine A/B harness (`MICRO_REF`) and the emulator training samplers (`MICRO_SAMPLE_EVERY`);
 - the older column-network radiation emulator (`RAD_ENGINE=emulator`; `RAD_ENGINE=radem` is);
-- the MAM4-JAX driver and its submodule;
+- the `MET_SRC=file` converters;
 - the `linking_plots` site and the operator studies.
 
 Selecting one of these exits with a message that it is not part of

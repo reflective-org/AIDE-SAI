@@ -30,8 +30,10 @@ every step), on the end-of-step state (stage 5 in
    column of the boundary source (every level with p ≥ 1.005 Pa, the RRTMGP
    table range), aerosol only on the coupled band levels. Gases: the boundary
    source's Q and O3, `CO2_PPM` (380) and `N2O_PPB` (319). Surface albedo from
-   FSNS/FSDS, emissivity 0.98. `RAD_LAT_CHUNK` (96) rows per call; bit-identical
-   at any value.
+   FSNS/FSDS, emissivity 0.98. `RAD_LAT_CHUNK` rows per call (96 in the chunk
+   loop; the `RAD_FAST` path, on by default since 2026-11-23 where validated,
+   uses 192 unless `RAD_LAT_CHUNK` is set, which sets both); bit-identical at
+   any value.
 3. **Heating.** Returned on the band levels in K/s, plus TOA/surface fluxes and
    the 550 nm AOD.
 
@@ -53,10 +55,13 @@ every step), on the end-of-step state (stage 5 in
 
 ### `RAD_T_FEEDBACK`: where `dT_rad` goes
 
-`0` (default since 2026-11-17, and what both presets run): the microphysics, the
-settling, the RH, the OH number density and the aerosol optics all see `T_met`.
-`dT_rad` enters **only** the emission temperature of the perturbed call, so its
-longwave response (the Planck damping) still bounds it, and the heating rate of
+`0` (default since 2026-11-17, and what all three presets run): the
+microphysics, the settling, the RH, the OH number density and the aerosol
+optics all see `T_met`, so the model is one-way throughout. `dT_rad` enters
+**only** the band temperature of the perturbed call (`T_band_override`), which
+RRTMGP uses for both the Planck emission and the temperature-dependent gas
+absorption. Its longwave response (the Planck damping) still bounds it, `hr_kday`
+and ARF include that response, and the heating rate of
 every call is written out as `hr_kday` (3-D, probe and zonal frames; `hr_min/max/rms`
 in the timeseries). `1` is the earlier closed loop: `T_met + dT_rad` everywhere.
 Stamped into `PHYS_CFG`.
@@ -93,6 +98,12 @@ solve on 55,296 columns × 55 native levels, plus ~3 s of re-binning;
 those fields once per archive hour, stores them in float64 and serves them
 afterwards. A hit is the same array the loop would have computed, so the run is
 bit-identical, and the stage drops to one solve.
+
+Under `MET_SRC=jcm_online` the cache is **off** whatever `RAD_REF_CACHE` says:
+the meteorology is integrated live, so the reference solve depends on the run,
+not on an archive hour, and a shared cache would hand one run another run's
+reference (`MANIFEST.md`, the `jcm_online` entry). `MET_SRC=file` passes its own
+band T, which bypasses the cache per call.
 
 `RAD_REF_CACHE` (default `inputs/cache/rad_ref`; `0` disables). One `.npz` per
 absolute archive hour under `<root>/rad_ref_<key>/h<hour:06d>.npz`, `key.json`

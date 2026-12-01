@@ -23,8 +23,12 @@ CESM climatology for every non-wind field, `tomas_jax.fast` microphysics,
 semi-Lagrangian transport and RRTMGP + Mie radiation. Every default,
 measurement and caveat below refers to that stack unless it says otherwise.
 
+A second microphysics engine, MAM4-JAX (`MICRO_ENGINE=mam4`, preset
+`cesm_mam4`), runs on the same stack for the TOMAS-vs-MAM4 comparison (§ Code
+state, "MAM4-JAX engine").
+
 Not part of this repo (yet): the TOMAS microphysics emulator and the engine A/B
-harness, the radiation emulator, the MAM4-JAX driver, their training and
+harness, the radiation emulator, their training and
 benchmark scripts, the `linking_plots/` site and the operator-study scripts.
 An emulator would fill its slot behind the existing selector (table below)
 rather than add a new code path.
@@ -37,9 +41,9 @@ The seams that make a slot swappable are deliberate and worth preserving:
 | boundary climatology | `BC_SRC=cesm\|clim` + `CLIM_FILE` | `clim`: monthly CESM means on the model grid (`src/met/bc_clim.py`) |
 | aerosol IC/BC source | `AER_SRC=mam4\|carma` | `mam4` (the default): CESM's MAM4 output fields binned onto the TOMAS bins. This is NOT the MAM4-JAX package |
 | transport | `ADV_SCHEME=sl\|lr\|ffsl\|fast` | `sl`, K=12 |
-| microphysics | `MICRO_ENGINE=fast\|full`, swapped into `coupling.py` by `driver_fast.py` at import instead of branched inside it — which is why the driver is a separate file | `fast`: `tomas_jax.fast` (tomas-jax gpu-fast `787c991`) |
+| microphysics | `MICRO_ENGINE=fast\|full\|mam4`, swapped into `coupling.py` by `driver_fast.py` at import instead of branched inside it — which is why the driver is a separate file | `fast`: `tomas_jax.fast` (tomas-jax gpu-fast `787c991`); `mam4`: MAM4-JAX `46f3cc7` through `src/microphysics/mam4_adapter.py`, 4 modes instead of 40 bins (preset `cesm_mam4` only) |
 | radiation | `RAD_ENGINE=rrtmgp`; `RAD=0` drops it and the `jax-rrtmgp` dependency entirely; `RAD_REF_CACHE` serves the archive-only half of the stage from disk | RRTMGP + Mie (jax-rrtmgp `99d2d71` + patch) |
-| which checkout fills a code slot | `#@submodule` lines in the preset (`TOMAS_JAX_PATH`, `RRTMGP_PATH`, `JCM_STRAT_PATH`) | `models/tomas-jax`, `models/jax-rrtmgp`; `models/jcm-strat` (with its `external/jax-gcm`) for `MET_SRC=jcm_online` only |
+| which checkout fills a code slot | `#@submodule` lines in the preset (`TOMAS_JAX_PATH`, `RRTMGP_PATH`, `JCM_STRAT_PATH`, `MAM4_JAX_PATH`) | `models/tomas-jax`, `models/jax-rrtmgp`; `models/jcm-strat` (with its `external/jax-gcm`) for `MET_SRC=jcm_online` only; `models/MAM4-JAX` for `MICRO_ENGINE=mam4` only |
 
 A new scheme goes in behind one of these selectors; a new combination of
 schemes is a new preset (next section), not a branch.
@@ -54,10 +58,10 @@ hard-coded launcher presets that are visible only by diffing branches.
 
 | preset | meteorology | grid | `CLIM_FILE` (relative to the repo root) | reproduces |
 |---|---|---|---|---|
-| `cesm_numerical` (default) | CESM2 h1 hourly U/V/OMEGA/T (`MET_SRC=cesm`) | f09, 192 × 288, 24 levels 1.2–143 hPa | `inputs/bc_clim/bc_clim.npz` | the 2-year CESM runs `fast_2yr_inj6_30NS` / `fast_2yr_ctrl`, bit-identically |
-| `jcm_numerical` | jcm-strat AL7h70, 6-hourly (`MET_SRC=jcm`, `JCM_DIR` at its default `/data/JCM_stripped/jcm-strat/runs/p31/p31_AL7h70`) | T63 Gaussian 96 × 192, 47 levels 1.01–137.8 hPa | `inputs/bc_clim/bc_clim_jcm.npz` (the CESM climatology regridded by `scripts/met/regrid_clim_to_grid.py`) | the 2-year JCM run `jcm_1yr_inj6_30NS`, bit-identically |
-| `jcm_online_numerical` | jcm-strat AL7h **run live**, 6-hourly (`MET_SRC=jcm_online`; code from the `jcm-strat` slot, `models/jcm-strat` f3c2070; started from the same `JCM_DIR` chain) | as `jcm_numerical` | as `jcm_numerical` | the knob values and pins of the 1-year run `jcm_online_1yr_inj6_30NS` (2026-11-19) — **statistically, not bitwise**: jcm-strat on GPU is not deterministic run to run (§ Code state) |
-
+| `cesm_numerical` (default) | CESM2 h1 hourly U/V/OMEGA/T (`MET_SRC=cesm`) | f09, 192 × 288, 24 levels 1.2–143 hPa | `inputs/bc_clim/bc_clim.npz` | the 2-year CESM runs `fast_2yr_inj6_30NS` / `fast_2yr_ctrl`, bit-identically with `ADV_SL_RHONORM=0` and the perf switches off (`RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`; § Code state); with the perf defaults (on) within run-to-run GPU noise; `ADV_SL_RHONORM=1` (default since PR #4, merged into dev 2026-11-24) is a real change, § sl_lr level air mass |
+| `jcm_numerical` | jcm-strat AL7h70, 6-hourly (`MET_SRC=jcm`, `JCM_DIR` at its default `/data/JCM_stripped/jcm-strat/runs/p31/p31_AL7h70`) | T63 Gaussian 96 × 192, 47 levels 1.01–137.8 hPa | `inputs/bc_clim/bc_clim_jcm.npz` (the CESM climatology regridded by `scripts/met/regrid_clim_to_grid.py`) | the 2-year JCM run `jcm_1yr_inj6_30NS`, bit-identically with `ADV_SL_RHONORM=0` and the perf switches off (`RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`); with the perf defaults (on) within run-to-run GPU noise; `ADV_SL_RHONORM=1` (default since PR #4, merged into dev 2026-11-24) is a real change, § sl_lr level air mass |
+| `cesm_mam4` | as `cesm_numerical` | as `cesm_numerical` | as `cesm_numerical` | nothing yet (new 2026-11-28): `cesm_numerical`'s body plus `MICRO_ENGINE=mam4`, `MAM4_PHYS=swap` and the `mam4-jax` slot; the microphysics A/B of the CCMI runs (§ Code state, "MAM4-JAX engine") |
+| `jcm_online_numerical` | jcm-strat AL7h **run live**, 6-hourly (`MET_SRC=jcm_online`; code from the `jcm-strat` slot, `models/jcm-strat` f3c2070; started from the same `JCM_DIR` chain) | as `jcm_numerical` | as `jcm_numerical` | the knob values and pins of the 1-year run `jcm_online_1yr_inj6_30NS` (2026-11-19) — **statistically, not bitwise**: jcm-strat on GPU is not deterministic run to run (§ Code state); that run had `ADV_SL_RHONORM=0` and the perf switches at 0, and their defaults (on) are untested on this linking (`RAD_FAST` adds ~2 GB on the GPU jcm-strat shares) |
 | `cesm_met_emulated` (2026-11-23) | as `cesm_numerical` | as `cesm_numerical` | as `cesm_numerical` | — new; differs from `cesm_numerical` only in `MICRO_ENGINE=emulator` and `RAD_ENGINE=radem` (gen3 f09), so a comparison with the `cesm_numerical` runs is the emulators' error (docs/EMULATED_LINKING.md) |
 | `cesm_emulated` (2026-11-23) | the JCM emulator P2@200 stepped **in the loop** (`MET_SRC=emu`, `ATM_BUNDLE`), regridded on the GPU | as `cesm_numerical` | as `cesm_numerical` | — new; every slot with an emulator runs it; the bundle's one IC fixes `--h0 8766` (1997-01-01T06) |
 | `jcm_met_emulated` (2026-11-23) | as `jcm_numerical` | as `jcm_numerical` | as `jcm_numerical` | — new; `MICRO_ENGINE=emulator` + `RAD_ENGINE=radem` (gen3 JCM) on the JCM grid: the JCM attribution arm. The JCM radem checkpoint is NOT production-ready (2-year runs: heating spikes; docs/EMULATED_LINKING.md) |
@@ -70,7 +74,11 @@ The emulated presets name the weights by absolute path (`EMU_STUDENT`, `EMU_CKPT
 `EMU_NORM`, `RADEM_CKPT`, `ATM_BUNDLE`): machine paths, like `jcm_online_numerical`'s, until the
 weights are hosted. Their sha256 are in docs/EMULATED_LINKING.md.
 
-All three numerical presets also set `BC_SRC=clim`, `INIT_BIN=so4` and `ADV_VPOS=1`, and pin the
+All three numerical presets also set `BC_SRC=clim`, `INIT_BIN=so4`, `ADV_VPOS=1` and, since
+2026-11-24, `FRAME3D=1 FRAME3D_EVERY=21` (output-only: the full 3-D state every
+5.25 days, rotating through the four UTC hours, ~33 GB/yr on f09 and ~22 GB/yr on
+T63; the JCM runs above wrote none, and without 3-D frames no time-mean map or
+column field can be made afterwards), and pin the
 same tomas-jax and jax-rrtmgp slots; `jcm_online_numerical` also pins
 `jcm-strat` and sets three machine paths (`JCM_PY`, `JCM_CACHE`,
 `JCM_SCRATCH`). A dry run of each preset with those runs' scenario resolves the knob
@@ -252,11 +260,13 @@ third submodule, `models/jcm-strat`, is needed only by `jcm_online_numerical`;
 | repo | required state | why | symptom if skipped |
 |---|---|---|---|
 | `models/tomas-jax` | `787c991`, branch `gpu-fast` | the `tomas_jax.fast` reduced model is the microphysics of both linkings (user decision 2026-11-18). `dev`'s `make_step` is built lazily, so `MICRO_ENGINE=full` fails only when used; `settling.h2so4_equilibrium_wt` falls back to `tomas_jax.fast.water` for the Tabazadeh fit | `cannot import tomas_jax.fast` from tomas_fast.py (and the pin check refuses first) |
+| `models/MAM4-JAX` | `46f3cc7` (v0.5.1, `main`) + `patches/mam4-jax-uptkrate.patch` | `MICRO_ENGINE=mam4` only (preset `cesm_mam4`); the commit the AIDE-SAI-link MAM4 runs (1997) used. The patch gives newnuc's KK2002 factor the H2SO4 condensation sink instead of a 1e-3 s-1 placeholder (#17) | `mam4_adapter: cannot import mam4_jax` (and the pin check refuses first) |
 | `models/jax-rrtmgp` | `99d2d71` + `patches/jax-rrtmgp-zenith.patch` | `radiation.py` passes zenith per column, `(nlat, nlon, 1)`; upstream `sw_cell_source` assumes a scalar and broadcasts it against the `(nlat, nlon)` TOA flux | shape blow-up in the SW solve on the first `RAD=1` step |
 
-The patch is one hunk against `99d2d71` and is the only carried modification to
-either dependency; keep it that way, and if upstream takes the fix, delete the
-patch rather than let the two drift. `git apply` refuses a partial application,
+Two patches are carried: one hunk against jax-rrtmgp `99d2d71`, and five hunks
+against MAM4-JAX `46f3cc7` (preset `cesm_mam4` only). Keep them the only carried
+modifications, and if upstream takes a fix, move the pin and delete the patch
+rather than let the two drift. `git apply` refuses a partial application,
 so a failure means the submodule was moved forward and the patch needs
 regenerating against the new commit. Because a gitlink records only a commit,
 the patch CANNOT live as a submodule working-tree edit — that is exactly where
@@ -331,8 +341,11 @@ Set `FRAME_EVERY` to the run **length**, not 0: `FRAME_EVERY_STEPS` is
 suppresses the restart cycle; `coupled_final_<TAG>.npz` is still written
 unconditionally and is the bulk of the output.
 
-**Cost.** ~22–35 s per 6-h step on one H100, flat over a year (one year = 1460
-steps ≈ 9–14 h). A complete 1-year run measured on 2026-08-28
+**Cost.** ~22–35 s per 6-h step on one H100 with the perf switches off, flat
+over a year (one year = 1460 steps ≈ 9–14 h). With their defaults (on since
+2026-11-23, § Code state) the 48 h tests measured ~18 s/step (CESM, ≈ 7 h/yr)
+and ~12 s/step (JCM, ≈ 5 h/yr); a full year on the new defaults has not been
+timed yet. A complete 1-year run measured on 2026-08-28
 (`runs/prod1yr/`, then `lr` transport and the pre-cache radiation) was
 **34.9 s/step** — micro 16.5 s, radiation 9.4 s, advection 7.4 s, rest 1.7 s —
 with quarter means 35.8/34.1/35.5/34.2 s: burden growth does not make steps more
@@ -467,6 +480,27 @@ any directory. What they take from the cwd is the checkpoint they read
 
 ## Code state — why the defaults are what they are
 
+- **Merge of `main` (MAM4-JAX engine, per-site injection, perf switches, RESUME boundary refresh) into the
+  emulated linkings (2026-12-01).** Both sides kept: `MICRO_ENGINE` is `fast|full|emulator|mam4`; the KNOBS table
+  carries both the `EMU_*`/`RADEM_*` and the `MAM4_*`/`MICRO_WRAP_DEVICE` knobs; `refresh_qfroz` (main) takes the
+  boundary reads the BC prefetch thread already made (`bcp=`, same functions and arguments). `PHYS_CFG` appends main's
+  `ADV_SL_RHONORM`, `MAM4_PHYS` first, then `RAD_ENGINE=radem`, `RAD_REF_INTERP_H`, `MET_SRC=emu`, `ATM_FEEDBACK`;
+  RESUME now matches the stamp **by key name** when the checkpoint stores `phys_cfg_keys` (each branch had appended
+  different keys at the same positions). Fixed: the frames3d writer's `sigma_g` array shadowed the radem anchor helper
+  `_sig` (any `FRAME3D=1` + `RAD_ENGINE=radem` run died at the next anchor: `'numpy.ndarray' object is not callable`);
+  `run_prod.py --help` crashed on a literal `%` in a knob's help text.
+  **Tests** (24 h unless noted, 6 Tg/yr +-30 deg 180E 55 hPa, perf switches 0, `RAD_REF_CACHE=0`): `cesm_numerical` and
+  `cesm_mam4` merged vs `origin/main`, and `cesm_ctm_emulated` and `jcm_emulated_p2` (`--h0 8766`, `ADV_SL_RHONORM=0`)
+  merged vs `origin/feat/emulated-linking`: every array of the final, state, timeseries and frame files bit-identical
+  apart from the appended `phys_cfg`/`inj_cfg` stamps (one of three `jcm_emulated_p2` runs, on a shared GPU, differed
+  in the radem diagnostics only at 3e-4 rel from step 0; its repeat was bit-identical, as were two feat runs: GPU
+  run-to-run noise). `cesm_ctm_emulated` 24 h + RESUME to 48 h vs 48 h straight: all 34 state arrays bit-identical;
+  a feat-branch checkpoint resumes with no spurious physics warning; `FRAME3D=1 FRAME3D_EVERY=1` 54 h: runs (crashed
+  before). CI scripts and ruff pass; all presets dry-run.
+  **Not yet decided:** the emulated presets do not set `ADV_SL_RHONORM` or the perf switches, so on this tree they run
+  main's defaults (`ADV_SL_RHONORM=1`, perf on); their gate numbers above were measured with `ADV_SL_RHONORM=0` and
+  the switches off.
+
 - **Emulated CTM presets and their code (2026-11-25; `configs/cesm_ctm_emulated.env`, `jcm_ctm_emulated.env`,
   `jcm_emulated_p2.env`).** New knobs: `EMU_CHEM_GAS` (module default `relax`, unchanged;
   the new presets set `nuc`), `EMU_CHEM_OHSUB` (default 0), `RADEM_PHYS_FALLBACK` (default 0 = off),
@@ -477,6 +511,145 @@ any directory. What they take from the cwd is the checkpoint they read
   `MET_SRC=emu` reads the analytic physics (`p20bt` | `al7h`) and the fixer / massfix recipe from the bundle's
   `model.json` `run` section (absent = P2@200's p20bt, fixer 1, massfix 1, unchanged) and refuses a bundle whose
   input layout differs. frames3d also carries the radiation's T column (`FRAME3D_TCOL`, default on, output-only).
+
+- **MAM4-JAX engine, `MICRO_ENGINE=mam4` (2026-11-28, user decision).**
+  Ported from AIDE-SAI-link to repeat the CCMI runs with only the
+  microphysics changed. `src/microphysics/mam4_adapter.py` (copied unchanged
+  apart from its import path) fills the aerosol seam in `coupling.py`
+  (`AER_NROWS=4`, `AER_FILL_FN`, `aer_to_bins`, `aer_settle`); meteorology,
+  transport, SO2 chemistry, settling code, optics and radiation are
+  `cesm_numerical`'s. State: 4 modes x (number, SO4 at 96 g/mol); core step
+  1800 s (`MAM4_DT`), 12 per 6 h step, OH block-averaged onto them (SO2 loss
+  per step identical to TOMAS). **`MAM4_PHYS=swap` is the preset value**: the
+  Dunne 2016 nucleation rate and Tabazadeh 1997 water from `tomas_jax.fast`
+  replace MAM4's Vehkamaki 2002 rate (clamped to T >= 230.15 K) and Koehler
+  water (none below RH 0.35), so the A/B isolates the modal representation;
+  `stock` is selectable and has never run on the grid. `PHYS_CFG` gets one
+  appended entry: -1 for TOMAS engines, 0 swap, 1 stock. Settling and optics
+  cut the modes onto the 40 bins; after settling the modes are refit from
+  the pre-settling bin shares, which drops the lognormal tails outside
+  1.7 nm-17.55 um (mainly coarse mass): 0.034 of starting mass per year in
+  AIDE-SAI-link's 1997 no-injection run, booked in the `settle` stage.
+  Known limitations and their status: `docs/MAM4_ENGINE.md`. **Tests** (2026-11-28, 24 h `cesm_numerical`, CCMI
+  2025 schedule, perf switches off, GPUs 2/3): TOMAS on this branch vs
+  `origin/main` c947ab6: every array of the final, state, timeseries and frame
+  files bit-identical; `PHYS_CFG` differs only by the appended -1. 48 h `cesm_mam4` smoke: finite,
+  budget closure <= 5e-16 per step, N/N0 2.14, M/M0 0.9989, 121 s wall
+  (TOMAS: 267 s for 24 h; shared GPUs, indicative). RESUME (perf switches
+  off, GPUs 4/5): 24 h + RESUME to 48 h vs 48 h straight, all 34 arrays of
+  the state checkpoint bit-identical. A TOMAS checkpoint cannot be resumed as
+  MAM4 (nbins 40 vs 4 is refused).
+  **Fixes before the CCMI MAM4 run (2026-11-28; tests 48 h / 240 h,
+  `cesm_mam4`, CCMI 2025 schedule, perf switches off, GPUs 4-6).** (a) The
+  cut folds the tails outside 1.7 nm-17.55 um into the edge bins: settle stage
+  minus settled mass 5.0e-5 M0 in 48 h before, -1e-16 after, -3e-17 after
+  240 h (settled 1.21e-2 M0 in 240 h). (b) H2SO4 enters the core at 98.0784
+  g/mol (state 98.0); sulfur through the adapter conserved to 4e-16. (c)
+  `patches/mam4-jax-uptkrate.patch` (#17): 48 h N/N0 2.14 -> 2.29, M/M0,
+  H2SO4 burden and AOD550 within 0.1 %, closure <= 1.1e-16. Kept: E3SM mode
+  set (#16), so4_a read as 96 g/mol (#19).
+
+- **RESUME continues the advection's boundary values (2026-11-25).**
+  `qfroz` -- the polar-cap freeze target (all levels, |lat| > LAT_FREEZE) and,
+  with `ADV_WCONT`, the open top/bottom faces' inflow reservoir -- is built
+  from the hour-0 IC and refreshed at each step's end; it was not in the state
+  checkpoint and RESUME did not refresh it, so the first resumed step advected
+  against the January hour-0 polar cap and face inflow. Seen in
+  `ccmi2030_ctrl` (resumed at step 2165): M/M0 0.5289 -> 0.5271, SO2 burden
+  -4.6 %, decaying over the following weeks; every resumed run before this
+  date has such a seam at its resume step (incl. the year-2 RESUME of the
+  2-year reference runs). Now `refresh_qfroz(qfroz, t)` does the step-end
+  refresh and RESUME calls it once at the checkpoint hour. **Test** (CESM
+  numerical, 6 Tg/yr +-30 deg, 240 h straight vs 120 h + RESUME to 240 h, GPUs
+  2/3): num, mas, SO2, H2SO4 and every budget term of the resumed run are
+  bit-identical to the uninterrupted one (before: num 2.2e-3, mas 1.5e-3 rel,
+  timeseries Nmin 33 %); fresh runs are bit-identical to the code before the
+  fix. The only residual is in the radiation diagnostics (`hr_kday` 4e-11,
+  `dT_rad` 6e-12 rel at 240 h; first at 1e-14 in `arf_toa` 96 h after the
+  resume, with every reference-cache read a hit), consistent with per-process
+  XLA autotuning in the radiation solve; under `RAD_T_FEEDBACK=0` it does not
+  reach the aerosol.
+
+- **Performance switches (2026-11-23; default ON since 2026-11-23, were
+  opt-in at 0).** `RAD_FAST`, `MICRO_WRAP_DEVICE`, `MAM4_BIN_DEVICE`,
+  `ADV_SL_DEVICE_RESAMPLE`, `CKPT_ASYNC`. Each is read once at import with
+  `os.environ.get`, echoed in the run header and listed in `run_prod.py`'s
+  KNOBS; no preset sets any of them. **Why on:** in 48 h injected runs on
+  both presets (CESM and JCM numerical, `RAD_REF_CACHE=0`) every switch, and
+  all five together, stayed within the unmodified code's own run-to-run GPU
+  noise (<= 2.5e-12 pointwise; budget closure lines identical), for a step
+  wall of 30 -> 18 s (CESM) and 20 -> 12 s (JCM). Test record:
+  `runs/perf_speedups/README.md` on branch `perf/numerical-speedups`
+  (baselines `base_cesm`/`base_jcm`, all-on `combined_cesm`/`combined_jcm`).
+  **To reproduce the pre-switch bit pattern** (the 2-year preset runs, any run
+  before 2026-11-23) set all five to 0:
+  `RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`
+  (and `ADV_SL_RHONORM=0` for any run made before PR #4 reached dev on 2026-11-24, which includes the perf validation runs above; § sl_lr level air mass).
+  Each `=0` is exactly the old code path (the off-path code was not changed).
+  Validated only over 48 h; the year-scale behaviour of the defaults is not
+  yet tested.
+  - `RAD_FAST` (default **auto**) — radiation fast path: one latitude chunk
+    (192 rows, a module constant -- there is no `RAD_LAT_CHUNK_FAST` variable;
+    an explicit `RAD_LAT_CHUNK` sets both chunk sizes), SW on
+    sunlit columns only, g-point batching (`rrtmgp_batched.py`), exact
+    dynamic minor-gas scan, no cloud optics, window_gq through
+    `_solve_fast_gq`. Bit-identical radiation on both presets; radiation
+    12.2 -> 6.0 s/step (CESM), 7.9 -> 4.0 (JCM), compile step 117 -> 52 s /
+    243 -> 74 s; ~2 GB more device memory. Validated only for one GPU, wet
+    optics, `RAD_SOLAR=window_gq` and the normal (non-split) solve, so the
+    default is not a plain 1 but **auto**, resolved per `RadiationDriver` at
+    construction (device count, optics mode, solar mode, sub-knobs -- none of
+    these is known at import): on where validated, otherwise off, and the
+    header says `RAD_FAST=auto -> 0|1 (reason)`; under `RAD_MODE=flux` (every
+    call split=True) it resolves 0. On an auto-on driver every
+    call the fast path does not cover (split=True: RAD_MODE=flux, the
+    reference-cache builder, the check harnesses; a one-solve solar mode set
+    after construction; `_gq_full`) runs the chunk loop, i.e. the RAD_FAST=0
+    path, and says so once per kind of call. Nothing is installed at import
+    any more: the `rrtmgp_batched` import and its process-wide
+    `jax.lax.scan` / gas-optics minor-gas patches are installed by the first
+    driver that resolves on, and the cloud skip is applied to a shallow copy
+    of the optics library, so `self.rt` (the chunk loop's) is never patched.
+    The patches are pass-throughs outside `rrtmgp_batched`'s own context, so
+    an off call in a process that has them still runs the library's graph.
+    `RAD_FAST=1` forces it and still **refuses** (SystemExit) anything
+    outside the validated path; `RAD_FAST=0` is the chunk loop. Its
+    reference-cache key gains `rad_fast=1` where it would resolve on apart from
+    the device count (so a one-GPU builder and a multi-GPU run still share a
+    directory; the content is bit-identical either way) -- which means a default run does NOT hit a reference
+    cache built before 2026-11-23 (it computes and stores on a miss; rebuild
+    with `scripts/radiation/build_ref_cache.py`, which now resolves the same
+    way), and a `RAD_FAST=0` run still hits the old one.
+  - `MICRO_WRAP_DEVICE` (default 1) — the tomas_jax.fast adapter (unit conversion,
+    transposes, clip, OH field) on the device. micro ~2.7 s/step faster.
+    **Not bit-identical**: clip-sum diagnostics differ at ~1e-15 and a few
+    dozen final cells at <= 2.5e-12 rel. Not used under FAST_MULTIGPU on >1
+    device (the header says `MICRO_WRAP_DEVICE=1 -> 0 (...)`).
+  - `MAM4_BIN_DEVICE` (default 1) — bin_mode's erf part (INIT_BIN=so4) as eager jax ops.
+    <= 9e-14 rel in a few final cells. Saves ~1.4-2.4 s/step only with
+    `RAD_REF_CACHE=0`; with a warm reference cache (the default) only
+    ~0.1-0.3 s/step (bc+polar). Not in the cache key (bits match).
+  - `ADV_SL_DEVICE_RESAMPLE` (default 1) — sl_lr's float32 wind time resample on the
+    device (separate jits, no FMA). Bit-identical on vs off; advect
+    0.9 -> 0.45 s/step (CESM), 0.6 -> 0.3 (JCM). Prints ENGAGED/not engaged
+    on its first call.
+  - `CKPT_ASYNC` (default 1) — `_ckpt` files snapshotted to host and written by a
+    background thread (joined before the next checkpoint and at the end).
+    Identical files; takes 1.6-2.6 s per checkpoint off the main thread,
+    more late in a year. Costs one extra host copy of the state plus the
+    frames stack in RAM while a write is in flight (untested over a year).
+  - `RAD_LAT_CHUNK=192` (existing knob, CESM only): bit-identical radiation,
+    gain within timing noise; subsumed by `RAD_FAST`.
+  - All five together (48 h): CESM step wall 30 -> 18 s, JCM 20 -> 12 s; max
+    rel diff vs base 8.5e-14 (CESM final mas), all timeseries/frames identical
+    except the clip sums (<= 1e-15), budget closure unchanged.
+  - Known, not caused by any switch: the final num/mas of a CESM run differ
+    run to run at <= 2.5e-12 in a few columns (GPU nondeterminism in the
+    microphysics). The RESUME mismatch also seen in those tests (`ckr*_`
+    runs: Nburden ~3e-4 rel after the first resumed step) was the
+    un-checkpointed `qfroz`, fixed 2026-11-25 (§ RESUME continues the
+    advection's boundary values).
+
 - **The live JCM linking (2026-11-20; `configs/jcm_online_numerical.env`,
   `MET_SRC=jcm_online`; the code dates from 2026-11-18).** `MET_SRC=jcm_online`
   serves exactly what `MET_SRC=jcm` serves, on the same grid, but from jcm-strat
@@ -559,6 +732,28 @@ any directory. What they take from the cwd is the checkpoint they read
     zonal-mean U; the 1996 → 1997 rollover (own checkpoint, rebuild) continues
     smoothly (3.8 → 4.1 m/s), but the rebuild took 356 s against 58 s for the
     first build: ~5 % of a year's wall time, not yet understood.
+  - **No radiation reference cache (2026-11-25).** The reference cache is
+    keyed by archive hour, on the premise that the anomaly's reference solve
+    depends on the hour alone. Under `jcm_online` it depends on the run's own
+    live T, so the cache is off whatever `RAD_REF_CACHE` says (the header says
+    `reference cache: OFF (...)`) and `build_ref_cache.py` refuses. Before,
+    the key's archive entry was the constant `jcm_online:<chain>`, so a
+    second run on the same cache directory (a control beside an injected run,
+    a rerun) was served the first run's reference solves: the anomaly then
+    held a (T_this - T_other) term that is not aerosol. The provenance run
+    below was hit for its first four radiation calls (hours 6-24, written
+    ~1.5 h earlier by the 24-h smoke run `jcm_online_smoke24_inj6`); every
+    later hour it computed itself. Because `dT_rad` accumulates, that
+    term outlived the four calls: at hour 24 its `dT_rad` was +1.88/-1.42 K
+    pointwise, rms 0.019 K, against +0.052 K max, rms 0.00014 K for the smoke run
+    on its own reference; rms 0.003 K by about day 5, visible for 1-3 weeks. So
+    the first 2-3 weeks of that run's `dT_rad`, `hr_kday` and ARF carry a
+    non-aerosol term. Under `RAD_T_FEEDBACK=0` its aerosol, microphysics and
+    AOD were not affected. A run on a cold cache computes exactly what it
+    computes now, so only the reuse changes. Cost: none against a cold-cache
+    run (the provenance run was one for 1456 of its 1460 calls); against a
+    warm cache the reference solve and re-binning add ~2-3 s per call on the
+    JCM grid (7.4 s median miss vs 4-6 s hit), about 1 h per simulated year.
   - **Stamps.** `GRID_CFG` met code 3; a RESUME between `jcm` (2) and
     `jcm_online` (3) is allowed (same grid). `PHYS_CFG` gains
     `MET_SRC=jcm_online` (appended; warns on a switch).
@@ -717,6 +912,33 @@ any directory. What they take from the cwd is the checkpoint they read
   — and is kept only for the record. `docs/PROCESSES.md` §1.8–1.10.
   `PHYS_CFG` stamps `ADV_SCHEME=sl`, `=ffsl` and `=lr` (warn-only).
 
+- **`ADV_SL_RHONORM=1`: sl_lr level air mass (default since PR #4, merged into dev 2026-11-24).**
+  After each horizontal sub-step `sl_lr._horizontal_substep` rescales the
+  carried air mass so every level keeps its total, `sum(ac rho_out) =
+  sum(ac rho_in)`. A horizontal step cannot change a level's air mass, but the
+  rho_out it built did: the Eulerian polar-cap rows lose ~1.2e-4 of the 1.24 hPa
+  level per sub-step and the Jacobian rows gain 1–2.5e-5 on every level. The
+  per-level mass fixer read that as a tracer error and rescaled the whole level
+  every sub-step, so a uniform q = 1 on CESM 1996 winds drifted **+2 % at
+  1.24 hPa in 10 days** while the budget still closed (the fixers force the
+  closure, so the budget line cannot see it). With the fixer off the same test
+  stays within 1e-5, so the transport itself is near-conservative; the drift
+  was imprinted by the fixer. It does not shrink with K (K=24 drifts the same)
+  or with the cap reset; removing the caps moves it to −1 % everywhere. With
+  the renormalisation the per-level fixer factor drops from 2.6e-4 to 3.8e-8
+  per sub-step and the uniform field stays within 1e-4 after 10 days
+  (`scripts/validation/sl_fixer_cap_diag.py`, `ADV_SL_FIXLOG=1`). The local
+  mismatch that is left goes back down the column through `_remainder_sweep`.
+  Year-long tracer truth tests (month 12 against CESM's own transported
+  tracers, K=12): N2O RMSE 3.71e-9 → 3.15e-9 and bias −2.1e-9 → −1.3e-10
+  (now better than `lr`); CH4 (monthly truth) RMSE 2.64e-8 → 3.34e-8 and bias
+  +5.8e-9 → +1.7e-8, which is where K=24 lands with or without the switch —
+  probably two compensating errors in the old K=12 CH4 score; open.
+  **What the switch changes:** a bare run is not bit-identical to runs made before PR #4 reached dev
+  (2026-11-24), including the 2-year CESM and JCM runs (set `ADV_SL_RHONORM=0`
+  to reproduce them). PHYS_CFG stamps it (warn-only; checkpoints written before
+  the stamp existed resume without a warning).
+
 - **`MET_RH=liq`** (2026-11-17): RH is recomputed every step from Q, T_met and
   p, over liquid water (Tabazadeh 1997 eq. 1, `settling.rh_liquid_pct`). It is
   the same arithmetic the wet optics always used, so settling, the optics and
@@ -726,8 +948,10 @@ any directory. What they take from the cwd is the checkpoint they read
 
 - **`RAD_T_FEEDBACK=0`** (2026-11-17): T_met drives microphysics, settling, RH
   and the radiation optics. `dT_rad` is integrated, but it enters only the
-  perturbed call's emission temperature (anomaly mode's longwave Planck
-  damping), so the longwave cooling is still in the heating rate. The heating
+  band temperature of the perturbed call (its emission and gas absorption:
+  anomaly mode's longwave Planck damping), so the longwave cooling is still in
+  the heating rate and in ARF. With it, every preset is one-way throughout:
+  nothing radiative reaches the aerosol, the chemistry or the circulation. The heating
   rate of the last radiation call is output as `hr_kday` (K/day): in the 3-D
   frames, in the probe/zonal frames (`frames_hr_kday`, `frames_zm_hr_kday`), as
   `hr_min/max/rms` in the timeseries, and in the state/final files.
@@ -824,6 +1048,18 @@ any directory. What they take from the cwd is the checkpoint they read
   the same total 50/50 — the total is what you asked for, not doubled. (The
   2-year runs used `INJ_ZONAL=0`, `INJ_MIRROR=1` at 30° and 55 hPa: a
   single-longitude release on both hemispheres.)
+- `INJ_SO2_SCHED_FILE` (added 2026-11-24, for the AIDE-eval CCMI-2022 SAI
+  validation): a yearly rate schedule in place of the constant `INJ_SO2_TG_YR`.
+  Annual steps, because the WACCM controller it reproduces updates the rate once
+  a year. The year counts 365-day years from the run start (hour 0 = `H0`), not
+  calendar years of the meteorology. A file is a path outside the checkpoint, so
+  the parsed rates are stamped into `inj_cfg` (`INJ_SCHED_N`, `INJ_SCHED_CRC`);
+  a RESUME under a changed file is refused. A one-row schedule of 6.0 is
+  bit-identical to `INJ_SO2_TG_YR=6` (the increment is built by the same
+  `_inj_increment`). A per-site file (`tg_so2_yr@<lat>` columns, added
+  2026-11-30 for ARISE-SAI-1.5) gives each latitude row its own rate; the file
+  sets the latitudes, so `INJ_LAT`, `INJ_MIRROR` and `INJ_H2SO4_TG_YR` must stay
+  0. `inj_cfg` gains `INJ_SCHED_NSITE`.
 - Diagnostic core window is **symmetric**, `-1` per end → 1.6–121.5 hPa, 22/24
   levels on f09 (1.2–125.5 hPa, 45/47 on JCM), excluding exactly the two levels
   the reservoir is written into.

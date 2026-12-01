@@ -552,15 +552,47 @@ INJ_ZONAL = os.environ.get('INJ_ZONAL', '1') != '0'  # 1 = spread over the full 
 # one hemisphere and drives a cross-equatorial gradient that is usually an artifact
 # of the setup rather than the intent. No-op at INJ_LAT=0 (a row is its own mirror).
 INJ_MIRROR = os.environ.get('INJ_MIRROR', '0') != '0'
+# INJ_SO2_SCHED_FILE: a yearly SO2 schedule (src/inj_schedule.py) in place of the
+# constant INJ_SO2_TG_YR -- row k is the TOTAL Tg SO2/yr in model year k from the
+# run start, constant within the year, last row held after the list ends. Same
+# geometry knobs (INJ_LAT/LON/HPA/ZONAL/MIRROR). Mutually exclusive with
+# INJ_SO2_TG_YR so a run has one source of truth for its rate.
+# A per-site file (columns tg_so2_yr@<lat>) gives each site latitude its own yearly
+# rate (e.g. ARISE-SAI-1.5: 30S, 15S, 15N, 30N); the file then sets the latitudes,
+# so INJ_LAT and INJ_MIRROR must stay at their defaults. LON/HPA/ZONAL still apply.
+INJ_SO2_SCHED_FILE = os.environ.get('INJ_SO2_SCHED_FILE', '')
+INJ_SO2_SCHED = None
+INJ_SO2_SITES = None   # per-site schedule: site latitudes (deg N); INJ_SO2_SCHED is (year, site)
+if INJ_SO2_SCHED_FILE:
+    import inj_schedule
+    if INJ_SO2_TG_YR != 0.0:
+        raise SystemExit("coupling: INJ_SO2_SCHED_FILE and INJ_SO2_TG_YR are mutually "
+                         "exclusive -- the schedule sets the rate; leave INJ_SO2_TG_YR at 0")
+    if inj_schedule.is_per_site(INJ_SO2_SCHED_FILE):
+        if INJ_MIRROR or INJ_LAT != 0.0 or INJ_H2SO4_TG_YR != 0.0:
+            raise SystemExit("coupling: a per-site INJ_SO2_SCHED_FILE sets the injection "
+                             "latitudes -- leave INJ_LAT at 0, INJ_MIRROR at 0 and "
+                             "INJ_H2SO4_TG_YR at 0")
+        INJ_SO2_SITES, INJ_SO2_SCHED = inj_schedule.load_sites(INJ_SO2_SCHED_FILE)
+    else:
+        INJ_SO2_SCHED = inj_schedule.load(INJ_SO2_SCHED_FILE)
 # The scenario as one array, for the state ckpt (so a RESUME cannot cross scenarios)
 # and for every output file (so a sweep's npz says which scenario produced it -- the
 # filename TAG is a label the user chose, not evidence). APPEND-ONLY: the RESUME
 # check compares the common prefix, so a checkpoint written before a field was added
 # stays resumable instead of being locked out by a length change.
 INJ_CFG = np.array([INJ_SO2_TG_YR, INJ_H2SO4_TG_YR, INJ_LAT, INJ_LON, INJ_HPA,
-                    float(INJ_ZONAL), float(INJ_MIRROR)])
+                    float(INJ_ZONAL), float(INJ_MIRROR),
+                    # schedule: row count and CRC32 of the rates (0, 0 = none)
+                    float(0 if INJ_SO2_SCHED is None else len(INJ_SO2_SCHED)),
+                    0.0 if INJ_SO2_SCHED is None else
+                    inj_schedule.checksum(INJ_SO2_SCHED) if INJ_SO2_SITES is None else
+                    inj_schedule.checksum_sites(INJ_SO2_SITES, INJ_SO2_SCHED),
+                    # per-site schedule: number of sites (0 = total-rate schedule or none)
+                    float(0 if INJ_SO2_SITES is None else len(INJ_SO2_SITES))])
 INJ_CFG_KEYS = np.array(['INJ_SO2_TG_YR', 'INJ_H2SO4_TG_YR', 'INJ_LAT',
-                         'INJ_LON', 'INJ_HPA', 'INJ_ZONAL', 'INJ_MIRROR'])
+                         'INJ_LON', 'INJ_HPA', 'INJ_ZONAL', 'INJ_MIRROR',
+                         'INJ_SCHED_N', 'INJ_SCHED_CRC', 'INJ_SCHED_NSITE'])
 SETTLE_ENABLE = os.environ.get('SETTLE', '1') != '0'
 # Size the settling particle as the WET H2SO4/H2O droplet (Tabazadeh composition,
 # Tang density) instead of the dry SO4 core. ON by default as of 2026-08-03;
@@ -671,7 +703,22 @@ PHYS_CFG = np.array([float(WET_SETTLING), float(WET_OPTICS), float(SETTLE_ENABLE
                      # 2026-11-18 (live JCM), appended: JCM run live
                      # (MET_SRC=jcm_online) rather than read from its output.
                      float(MET_SRC == 'jcm_online'),
-                     # 2026-11-23 (emulated linking), appended: the radem radiation
+                     # 2026-11-22, appended: sl_lr renormalises each level's air
+                     # mass after the horizontal step (ADV_SL_RHONORM, default 1;
+                     # 0 reproduces the runs made before PR #4, 2026-11-24). -1 when the
+                     # transport is not sl.
+                     (float(os.environ.get('ADV_SL_RHONORM', '1') != '0')
+                      if ADV_SCHEME == 'sl' else -1.0),
+                     # appended: the MAM4-JAX modal engine (MICRO_ENGINE=mam4,
+                     # microphysics/mam4_adapter.py) and its physics set: 0 = swap
+                     # (Dunne nucleation + Tabazadeh water), 1 = stock. -1 when the
+                     # engine is not mam4. A modal state cannot be resumed as bins
+                     # (the checkpoint geometry check refuses it); this records which
+                     # MAM4 physics integrated it.
+                     (float(os.environ.get('MAM4_PHYS', 'swap').lower() == 'stock')
+                      if os.environ.get('MICRO_ENGINE', 'fast').lower() == 'mam4'
+                      else -1.0),
+                     # 2026-11-23 (emulated linking, merged after main's entries), appended: the radem radiation
                      # emulator (RAD_ENGINE=radem) and its reference interpolation
                      float(os.environ.get('RAD_ENGINE', 'rrtmgp').lower() == 'radem'),
                      float(os.environ.get('RAD_REF_INTERP_H', '0')),
@@ -683,8 +730,8 @@ PHYS_CFG_KEYS = np.array(['WET_SETTLING', 'WET_OPTICS', 'SETTLE', 'ADV_VPOS',
                           'RAD_SOLAR_ALIGN', 'MICRO_ENGINE=full', 'ADV_SCHEME=lr',
                           'MET_RH', 'RAD_T_FEEDBACK', 'MICRO_DT', 'MICRO_NCOAG',
                           'MICRO_COAG=adaptive', 'MICRO_FION', 'MET_SRC=jcm', 'MET_Q=met',
-                          'MET_SRC=jcm_online', 'RAD_ENGINE=radem', 'RAD_REF_INTERP_H',
-                          'MET_SRC=emu', 'ATM_FEEDBACK'])
+                          'MET_SRC=jcm_online', 'ADV_SL_RHONORM', 'MAM4_PHYS',
+                          'RAD_ENGINE=radem', 'RAD_REF_INTERP_H', 'MET_SRC=emu', 'ATM_FEEDBACK'])
 ALPHA_COND = float(os.environ.get('ALPHA_COND', '1.0'))  # H2SO4 accommodation coeff (SAI box-model value)
 # ---- diurnal OH from a solar-zenith-angle curve (Hanisco et al. 2001, Fig. 1) ----
 # DEFAULT ON. The SO2+OH chemistry uses OH(theta) read off the paper's figure
@@ -853,6 +900,17 @@ RAD_REF    = os.environ.get('RAD_REF', '').lower()
 RAD_REF_EVERY = int(os.environ.get('RAD_REF_EVERY', '1'))
 RAD_REF_CACHE = os.environ.get('RAD_REF_CACHE',
                                os.path.join(_paths.INPUTS, 'cache', 'rad_ref'))
+# Why the cache is off whatever RAD_REF_CACHE says ('' = it is not). The cache
+# is keyed by archive hour, which assumes the reference solve depends on the
+# hour alone. Under MET_SRC=jcm_online the meteorology is integrated live, so
+# the reference solve depends on the run's own T, and jcm-strat on GPU is not
+# deterministic run to run: a second run would be served the first run's
+# reference solves under the constant key 'jcm_online:<chain>' (2026-11-25;
+# MANIFEST.md). MET_SRC=file needs no entry: it passes its T_band, which
+# bypasses the cache per call.
+RAD_REF_CACHE_OFF_WHY = ('MET_SRC=jcm_online: the meteorology is integrated live, '
+                         'so the reference solve depends on the run, not on an '
+                         'archive hour' if MET_SRC == 'jcm_online' else '')
 RAD_SAMPLE_EVERY = int(os.environ.get('RAD_SAMPLE_EVERY', '0'))
 if RAD_ENGINE == 'emulator' or RAD_REF:
     raise SystemExit("RAD_ENGINE=emulator / RAD_REF: the older column-network radiation emulator "
@@ -920,6 +978,16 @@ STATE_CKPT = os.environ.get('STATE_CKPT', '1') != '0'
 # on /data NFS; six concurrent runs saturated it (write queue ~2.5 s/op) and the runs waited on it. A crash now loses
 # at most N frames. Default 1 = the previous behaviour.
 CKPT_EVERY_FRAMES = max(1, int(os.environ.get('CKPT_EVERY_FRAMES', '1')))
+# CKPT_ASYNC (perf switch, default 1 since 2026-11-23; 0 = write the three _ckpt files synchronously, the old default): snapshot
+# the checkpoint arrays to fresh host copies on the main thread, then do the np.savez work (zip + disk, ~0.9 GB
+# state + the growing frames history per write) in ONE background writer thread while the next steps run.
+# Output-only: the state the model evolves is never touched by the writer, and each file holds exactly what the
+# synchronous path would have written for that step. The writer is joined before the next checkpoint is queued
+# (so at most one is in flight and the frames/ts/state trio is still written in the same order, state LAST, each
+# atomically via savez_atomic) and before the final coupled_* files; a writer error is re-raised on the main
+# thread at that join. The thread is non-daemon, so an exception elsewhere still lets an in-flight write finish
+# before the interpreter exits. Cost: one extra host copy of the 3-D state per checkpoint (memcpy, not disk).
+CKPT_ASYNC = os.environ.get('CKPT_ASYNC', '1') != '0'
 RESUME     = os.environ.get('RESUME', '0') != '0'
 LOG_EVERY  = int(os.environ.get('LOG_EVERY', '1'))    # progress line every N steps
 FRAME_EVERY = int(os.environ.get('FRAME_EVERY', '24'))  # save size-bin snapshot every N hours
@@ -997,6 +1065,12 @@ else:
 # INIT_BIN=dgnum explicitly there (it is already out of distribution, so this
 # is not the binding problem).
 _INIT_BIN = os.environ.get('INIT_BIN', 'so4').lower()
+# MAM4_BIN_DEVICE (perf switch, default 1 since 2026-11-23; 0 = the numpy path, the old default): bin_mode's
+# (41, cells) erf part runs on the device as separate eager jax ops -- the same
+# operations in the same order, so it should give the same bits -- instead of a
+# numpy array sent to the GPU for erf alone and back (2 x ~430 MB round trip at
+# full grid). Used every step by the open-BC slabs and the polar refresh.
+MAM4_BIN_DEVICE = os.environ.get('MAM4_BIN_DEVICE', '1') != '0'
 N_HOURS   = int(os.environ.get('N_HOURS', 24 * N_DAYS))   # override for smoke tests
 
 # Aerosol IC / boundary-fill source: 'mam4' (default) bins CESM MAM4 modes onto
@@ -1088,12 +1162,20 @@ def bin_mode(num_m, so4_m, sigma_g):
     lnxk = np.log(XK_NP)                                           # (41,)
     # arg[k, g] = (ln xk[k] - lnmg[g]) / s
     #z = (x-mu)/sigma in log space
-    arg = (lnxk[:, None] - lnmg[None, :]) / s                      # (41, G)
-    phi = _phi(arg)                                               # (41, G)
-    #fraction of log-normal distribution that falls in each bin
-    frac = phi[1:, :] - phi[:-1, :]                              # (40, G)
-    #fraction of the mode's number mixing ratio that falls in each bin
-    out = frac * num_m[None, :]                                   # number m.r. per bin
+    if MAM4_BIN_DEVICE:
+        # same ops/order as the numpy branch below, each one eager jax op (no jit
+        # fusion: fusing changes the last bit), without the host round trip
+        arg = (jnp.asarray(lnxk)[:, None] - jnp.asarray(lnmg)[None, :]) / s   # (41, G)
+        phi = 0.5 * (1.0 + jax.scipy.special.erf(arg / np.sqrt(2.0)))          # (41, G), = _phi(arg)
+        frac = phi[1:, :] - phi[:-1, :]                                       # (40, G)
+        out = np.array(frac * jnp.asarray(num_m)[None, :])                     # number m.r. per bin
+    else:
+        arg = (lnxk[:, None] - lnmg[None, :]) / s                      # (41, G)
+        phi = _phi(arg)                                               # (41, G)
+        #fraction of log-normal distribution that falls in each bin
+        frac = phi[1:, :] - phi[:-1, :]                              # (40, G)
+        #fraction of the mode's number mixing ratio that falls in each bin
+        out = frac * num_m[None, :]                                   # number m.r. per bin
     #zero out all bins for any grid cell that had zero number or mass (so the binning is consistent)
     out[:, ~valid] = 0.0
     return out
@@ -1701,6 +1783,50 @@ def savez_atomic(path, **arrays):
     os.replace(tmp, path)
 
 
+class _CkptWriter:
+    """Writes checkpoint batches [(path, arrays), ...] with savez_atomic, in
+    order. CKPT_ASYNC=0: on the caller's thread, each batch entry built (its
+    thunk called) only right before its own write, exactly as the inline code
+    did. CKPT_ASYNC=1: every thunk is called on the caller's thread first (the
+    snapshot), then the writes run in one background thread; submit() and
+    join() wait for the previous batch and re-raise its error, if any."""
+    def __init__(self, async_):
+        self.async_ = async_
+        self._th = None
+        self._err = None
+        self.t_wait = 0.0          # main-thread seconds spent waiting in join()
+
+    def _write(self, batch):
+        try:
+            for path, arrays in batch:
+                savez_atomic(path, **arrays)
+        except BaseException as e:          # surfaced at the next join()
+            self._err = e
+
+    def join(self):
+        if self._th is not None:
+            tw = time.time()
+            self._th.join()
+            self.t_wait += time.time() - tw
+            self._th = None
+        if self._err is not None:
+            e, self._err = self._err, None
+            raise RuntimeError("CKPT_ASYNC: background checkpoint write failed") from e
+
+    def submit(self, batch):
+        """batch: list of (path, thunk) with thunk() -> dict of arrays."""
+        if not self.async_:
+            for path, thunk in batch:
+                savez_atomic(path, **thunk())
+            return
+        self.join()
+        snap = [(path, thunk()) for path, thunk in batch]
+        import threading
+        self._th = threading.Thread(target=self._write, args=(snap,),
+                                    name='ckpt_writer', daemon=False)
+        self._th.start()
+
+
 # =========================================================================
 # CESM I/O
 # =========================================================================
@@ -1932,13 +2058,18 @@ def main():
         rad = radiation.RadiationDriver(open_var, klevs, lat, lon,
                                         DP_BIN * 1e-9,
                                         mmid_kg=MMID, rho_dry=RHO_AER,
-                                        solar_window_h=STEP_HOURS * RAD_EVERY)
-        if RAD_REF_CACHE not in ('0', ''):
+                                        solar_window_h=STEP_HOURS * RAD_EVERY,
+                                        split_only=(RAD_MODE == 'flux'))
+        if RAD_REF_CACHE not in ('0', '') and not RAD_REF_CACHE_OFF_WHY:
             import rad_cache
             rad.ref_cache = rad_cache.RefCache(RAD_REF_CACHE, rad.cache_key(**rad_ref_src()))
             print(f"  reference cache: {rad.ref_cache.dir}", flush=True)
+        elif RAD_REF_CACHE_OFF_WHY:
+            print(f"  reference cache: OFF ({RAD_REF_CACHE_OFF_WHY}; "
+                  f"RAD_REF_CACHE={RAD_REF_CACHE} ignored)", flush=True)
         print(f"  RAD_ENGINE={RAD_ENGINE} RAD_REF={RAD_REF or '-'} "
-              f"RAD_REF_EVERY={RAD_REF_EVERY} RAD_REF_CACHE={RAD_REF_CACHE} "
+              f"RAD_REF_EVERY={RAD_REF_EVERY} "
+              f"RAD_REF_CACHE={'off(' + MET_SRC + ')' if RAD_REF_CACHE_OFF_WHY else RAD_REF_CACHE} "
               f"RAD_SAMPLE_EVERY={RAD_SAMPLE_EVERY} "
               f"RAD_SOLAR={rad.solar_mode} (window {rad.solar_window_h:g} h"
               + (f", RAD_SOLAR_ALPHA={rad.alpha:g}" if rad.solar_mode == 'window_blend' else "")
@@ -2143,6 +2274,10 @@ def main():
             return n, m
     elif AER_SRC == 'mam4':
         print("=== initializing size bins from MAM4 ===", flush=True)
+        if _INIT_BIN != 'dgnum':
+            print(f"  MAM4_BIN_DEVICE={int(MAM4_BIN_DEVICE)}: bin_mode erf part "
+                  f"{'on the device (eager jax ops)' if MAM4_BIN_DEVICE else 'in numpy (erf round trip to the device)'}",
+                  flush=True)
         def aer_fill(t, levs, lat_idx=None):
             return bin_mam4(ds_mam, t, levs, lat_idx)
     else:
@@ -2224,6 +2359,58 @@ def main():
     # open-BC slab levels (native indices into the h1 lev axis)
     lev_top = klevs[:N_BC_TOP]
     lev_bot = klevs[-N_BC_BOT:]
+
+    def refresh_qfroz(qfroz, t, gas_top=None, gas_bot=None, bcp=None):
+        """Advection's boundary values for a step that starts at hour t.
+
+        qfroz is built once from the hour-0 IC above; only two parts of it ever
+        change, and both are set here: the polar rows (the freeze target, all
+        levels) and, with ADV_WCONT, the open top/bottom faces (the inflowing
+        reservoir). The step loop calls this at each step's end with t = it1;
+        RESUME calls it once at the checkpoint hour, because qfroz is not in the
+        checkpoint and would otherwise hand the first resumed step the hour-0
+        (January) polar cap and face inflow -- a seam in M, N and SO2. gas_top /
+        gas_bot pass the (so2, h2so4) faces the step end has already read.
+        """
+        # ---- polar-cap refresh: freeze target for the NEXT step's advection --
+        if pol_idx.size:
+            #polar cells are reset at all vertical levels to MAM4..not just the BC
+            if bcp:      # BC_PREFETCH: the same reads, done by the worker thread
+                (num_pol, mas_pol), (so2_pol, h2so4_pol) = bcp['pol']
+            else:
+                num_pol, mas_pol = aer_fill(t, klevs, lat_idx=pol_idx)
+                # gases refresh from CESM SO2/H2SO4 at the same polar rows
+                so2_pol, h2so4_pol = read_gases(ds_gas, t, klevs, lat_idx=pol_idx)
+            qfroz = qfroz.at[:, :, pol_idx].set(
+                jnp.concatenate([jnp.asarray(num_pol), jnp.asarray(mas_pol),
+                                 jnp.asarray(so2_pol)[None],
+                                 jnp.asarray(h2so4_pol)[None]], axis=0))
+
+        # ---- reservoir refresh for the open vertical faces --------------------
+        # With ADV_WCONT the slab's faces are open and qfroz's TOP and BOTTOM
+        # levels are the concentration that inflowing air carries (upwelling
+        # through ~88 hPa brings tropopause air INTO the band). That exchange is
+        # ~10%/day of the slab gross, so the value matters: keep it current with
+        # the reservoir instead of leaving it at the day-0 field.
+        # Runs AFTER the polar refresh on purpose -- that block rewrites qfroz at
+        # ALL levels on polar rows, so it would otherwise undo the BC_BOT_AER
+        # scaling on the bottom face at high latitudes.
+        if ADV_WCONT:
+            so2_top, h2so4_top = (gas_top if gas_top is not None
+                                  else read_gases(ds_gas, t, lev_top))
+            so2_bot, h2so4_bot = (gas_bot if gas_bot is not None
+                                  else read_gases(ds_gas, t, lev_bot))
+            num_r, mas_r = bcp['wtop'] if bcp else aer_fill(t, lev_top)
+            qfroz = qfroz.at[:NA, :N_BC_TOP].set(jnp.asarray(num_r))
+            qfroz = qfroz.at[NA:2*NA, :N_BC_TOP].set(jnp.asarray(mas_r))
+            num_r, mas_r = bcp['wbot'] if bcp else aer_fill(t, lev_bot)
+            qfroz = qfroz.at[:NA, -N_BC_BOT:].set(jnp.asarray(num_r) * BC_BOT_AER)
+            qfroz = qfroz.at[NA:2*NA, -N_BC_BOT:].set(jnp.asarray(mas_r) * BC_BOT_AER)
+            qfroz = qfroz.at[2*NA, :N_BC_TOP].set(jnp.asarray(so2_top))
+            qfroz = qfroz.at[2*NA+1, :N_BC_TOP].set(jnp.asarray(h2so4_top))
+            qfroz = qfroz.at[2*NA, -N_BC_BOT:].set(jnp.asarray(so2_bot))
+            qfroz = qfroz.at[2*NA+1, -N_BC_BOT:].set(jnp.asarray(h2so4_bot))
+        return qfroz
 
     # Can the active advection driver report the vertical face exchange? The fast
     # drivers monkeypatch advect_step_batch, so ask the object we actually hold
@@ -2383,7 +2570,8 @@ def main():
     #   dq = (kg SO2 released into the cell over the step) / (kg air in cell)
     inj_dq = None
     inj_dq_h2so4 = None
-    if INJ_SO2_TG_YR > 0 or INJ_H2SO4_TG_YR > 0:
+    inj_sched_rate = None   # INJ_SO2_SCHED: the rate inj_dq was last built for
+    if INJ_SO2_TG_YR > 0 or INJ_H2SO4_TG_YR > 0 or INJ_SO2_SCHED is not None:
         k_inj = int(np.argmin(np.abs(PLEV_PA / 100.0 - INJ_HPA)))
         j_inj = int(np.argmin(np.abs(lat - INJ_LAT)))
         i_inj = int(np.argmin(np.abs(lon - INJ_LON)))
@@ -2414,11 +2602,11 @@ def main():
         def _airm(j):
             return DP[k_inj] / GRAV * area[j]                  # kg air per cell
 
-        def _inj_increment(tg_yr):
+        def _inj_increment(tg_yr, rows=None):
             # kg species/yr -> per-step mixing-ratio increment at the inj cell(s)
             rate = tg_yr * 1e9 / (365.0 * 86400.0)             # kg species / s
             a = np.zeros((nlev, nlat, nlon))
-            for _j, _frac in _rows:
+            for _j, _frac in (_rows if rows is None else rows):
                 if INJ_ZONAL:
                     # split this row's share equally over the ring's nlon cells
                     a[k_inj, _j, :] += (rate * _frac / nlon) * STEP_SEC / _airm(_j)
@@ -2426,14 +2614,43 @@ def main():
                     a[k_inj, _j, i_inj] += (rate * _frac) * STEP_SEC / _airm(_j)
             return jnp.asarray(a)
 
-        _latlbl = (f"lat {lat[j_inj]:+.1f}" if len(_rows) == 1 else
-                   f"lat {lat[j_inj]:+.1f} & {lat[j_mir]:+.1f} (mirrored, 50/50)")
+        # per-site schedule: one row per site latitude, each with its own rate
+        if INJ_SO2_SITES is not None:
+            _site_j = [int(np.argmin(np.abs(lat - s))) for s in INJ_SO2_SITES]
+            if len(set(_site_j)) != len(_site_j):
+                raise SystemExit(f"coupling: per-site schedule latitudes {INJ_SO2_SITES.tolist()} "
+                                 "snap to the same grid row")
+
+        def _sched_increment(r):
+            # r: total rate (float) or per-site rates (tuple, INJ_SO2_SITES order)
+            if INJ_SO2_SITES is None:
+                return _inj_increment(r)
+            tot = sum(r)
+            return _inj_increment(tot, [(j, x / tot) for j, x in zip(_site_j, r)] if tot > 0 else [])
+
+        if INJ_SO2_SITES is not None:
+            _latlbl = "sites lat " + ", ".join(f"{lat[j]:+.1f}" for j in _site_j)
+            _airlbl = "cell air mass " + ", ".join(f"{_airm(j):.2e}" for j in _site_j) + " kg"
+        else:
+            _latlbl = (f"lat {lat[j_inj]:+.1f}" if len(_rows) == 1 else
+                       f"lat {lat[j_inj]:+.1f} & {lat[j_mir]:+.1f} (mirrored, 50/50)")
+            _airlbl = f"cell air mass {_airm(j_inj):.2e} kg"
         loc = (f"{PLEV_PA[k_inj]/100:.1f} hPa, {_latlbl}, "
                f"{'zonal ring' if INJ_ZONAL else f'lon {lon[i_inj]:.1f}'} "
-               f"(cell air mass {_airm(j_inj):.2e} kg)")
+               f"({_airlbl})")
         if INJ_SO2_TG_YR > 0:
             inj_dq = _inj_increment(INJ_SO2_TG_YR)
             print(f"  SAI injection: {INJ_SO2_TG_YR:g} Tg SO2/yr at {loc}", flush=True)
+        if INJ_SO2_SCHED is not None and INJ_SO2_SITES is None:
+            # the year's increment is built at its first step (see the step loop)
+            print(f"  SAI injection: yearly schedule {INJ_SO2_SCHED_FILE} "
+                  f"(Tg SO2/yr by model year: {', '.join(f'{r:g}' for r in INJ_SO2_SCHED)}; "
+                  f"last held) at {loc}", flush=True)
+        if INJ_SO2_SITES is not None:
+            print(f"  SAI injection: yearly per-site schedule {INJ_SO2_SCHED_FILE} "
+                  f"({len(INJ_SO2_SCHED)} years x {len(INJ_SO2_SITES)} sites, last held; "
+                  f"totals by model year: {', '.join(f'{r:.3g}' for r in INJ_SO2_SCHED.sum(1))} "
+                  f"Tg SO2/yr) at {loc}", flush=True)
         if INJ_H2SO4_TG_YR > 0:
             inj_dq_h2so4 = _inj_increment(INJ_H2SO4_TG_YR)
             print(f"  SAI injection: {INJ_H2SO4_TG_YR:g} Tg H2SO4/yr (gas, ad-hoc) "
@@ -2699,9 +2916,22 @@ def main():
             _ph_ck = tuple(float(x) for x in _ck['phys_cfg'])
             _ph_now = tuple(float(x) for x in PHYS_CFG)
             _n = min(len(_ph_ck), len(_ph_now))
-            _pdiff = [(str(k), a, b) for k, a, b
-                      in zip(PHYS_CFG_KEYS[:_n], _ph_ck[:_n], _ph_now[:_n])
-                      if a != b]
+            if 'phys_cfg_keys' in _ck.files:
+                # match by NAME: the stamp is append-only per branch, but two
+                # branches each appended their own keys after 'MET_SRC=jcm_online'
+                # (main: ADV_SL_RHONORM, MAM4_PHYS; feat/emulated-linking:
+                # RAD_ENGINE=radem, RAD_REF_INTERP_H, MET_SRC=emu, ATM_FEEDBACK), so
+                # a checkpoint from either side has them at other positions.
+                _ck_map = dict(zip((str(k) for k in _ck['phys_cfg_keys']), _ph_ck))
+                _pdiff = [(str(k), _ck_map[str(k)], b) for k, b
+                          in zip(PHYS_CFG_KEYS, _ph_now)
+                          if str(k) in _ck_map and _ck_map[str(k)] != b]
+                _missing = [i for i, k in enumerate(PHYS_CFG_KEYS) if str(k) not in _ck_map]
+            else:
+                _pdiff = [(str(k), a, b) for k, a, b
+                          in zip(PHYS_CFG_KEYS[:_n], _ph_ck[:_n], _ph_now[:_n])
+                          if a != b]
+                _missing = list(range(_n, len(_ph_now)))
             # Stamps appended after the checkpoint was written are compared
             # against the value the code IMPLIED then, where that is known:
             # before 2026-11-17 dT_rad always fed back, and RH was RELHUM under
@@ -2713,7 +2943,7 @@ def main():
             _legacy = {'RAD_T_FEEDBACK': 1.0,
                        'MET_RH': 0.0 if MET_SRC == 'cesm' else 1.0,
                        'MICRO_FION': 10.0}
-            for _i in range(_n, len(_ph_now)):
+            for _i in _missing:
                 _k = str(PHYS_CFG_KEYS[_i])
                 if _k in _legacy and _legacy[_k] != _ph_now[_i]:
                     _pdiff.append((_k + ' (implied by an older ckpt)',
@@ -2919,6 +3149,10 @@ def main():
                       f"    coupled_frames_{OUT_TAG}_ckpt.npz before resuming "
                       "(frames then cover only the resumed segment).", flush=True)
 
+        # qfroz is not checkpointed: rebuild its moving parts at the state's hour,
+        # exactly what the end of step s_start-1 left an uninterrupted run with.
+        qfroz = refresh_qfroz(qfroz, s_start * STEP_HOURS)
+
         print(f"  RESUMED from {_state_f}: continuing at step {s_start+1}/"
               f"{N_STEPS} (h {s_start*STEP_HOURS}), {len(frame_hours)} frames, "
               f"{len(ts['hours'])} logged steps restored", flush=True)
@@ -2938,6 +3172,10 @@ def main():
           + f"\n{'='*60}", flush=True)
 
     PROFILE = bool(os.environ.get('PROFILE'))
+    _ckw = _CkptWriter(CKPT_ASYNC)
+    print(f"  CKPT_ASYNC={int(CKPT_ASYNC)}: _ckpt files "
+          f"{'snapshotted to host, written by a background thread' if CKPT_ASYNC else 'written synchronously'}"
+          f" (every {CKPT_EVERY_FRAMES} frame(s), STATE_CKPT={int(STATE_CKPT)})", flush=True)
     # winds at the START of the first step to be run. u0/v0/w0 is the PREVIOUS
     # step's field, carried forward at the bottom of the loop, so on a resume it
     # must be the checkpoint's hour -- seeding it with winds(0) makes the first
@@ -3015,6 +3253,19 @@ def main():
         # applied at the step start so the fresh pulse is advected and
         # oxidized within the same step it is emitted; touches ONLY the gas,
         # so the aerosol staged budget is unaffected by the ordering
+        if INJ_SO2_SCHED is not None:
+            # yearly schedule: rebuild the increment when the year's rate changes;
+            # it0 is hours since the run start, so a RESUME picks up the right year
+            _r = (inj_schedule.rate_at(INJ_SO2_SCHED, it0) if INJ_SO2_SITES is None
+                  else inj_schedule.site_rates_at(INJ_SO2_SCHED, it0))
+            if _r != inj_sched_rate:
+                inj_sched_rate = _r
+                inj_dq = _sched_increment(_r)
+                _rtxt = (f"{_r:g} Tg SO2/yr" if INJ_SO2_SITES is None else
+                         ", ".join(f"{s:+.1f}: {x:g}" for s, x in zip(INJ_SO2_SITES, _r))
+                         + f" (total {sum(_r):.4g}) Tg SO2/yr")
+                print(f"  SAI injection: from model hour {it0} (schedule year "
+                      f"{it0 // inj_schedule.HOURS_PER_YEAR}): {_rtxt}", flush=True)
         if inj_dq is not None:
             so2 = so2 + inj_dq
             inj_cum += float((inj_dq * A_j).sum())
@@ -3303,41 +3554,10 @@ def main():
         cumV['in'] += vf_in / M0
         cumV['out'] -= vf_out / M0
 
-        # ---- 4. polar-cap refresh: freeze target for NEXT step's advection ----
-        if pol_idx.size:
-            #polar cells are reset at all vertical levels to MAM4..not just the BC
-            if _bcp:
-                (num_pol, mas_pol), (so2_pol, h2so4_pol) = _bcp['pol']
-            else:
-                num_pol, mas_pol = aer_fill(it1, klevs, lat_idx=pol_idx)
-                # gases refresh from CESM SO2/H2SO4 at the same polar rows
-                so2_pol, h2so4_pol = read_gases(ds_gas, it1, klevs, lat_idx=pol_idx)
-            #updates the frozen polar values for the next step's advection
-            qfroz = qfroz.at[:, :, pol_idx].set(
-                jnp.concatenate([jnp.asarray(num_pol), jnp.asarray(mas_pol),
-                                 jnp.asarray(so2_pol)[None],
-                                 jnp.asarray(h2so4_pol)[None]], axis=0))
-
-        # ---- 4a. reservoir refresh for the open vertical faces ----------------
-        # With ADV_WCONT the slab's faces are open and qfroz's TOP and BOTTOM
-        # levels are the concentration that inflowing air carries (upwelling
-        # through ~88 hPa brings tropopause air INTO the band). That exchange is
-        # ~10%/day of the slab gross, so the value matters: keep it current with
-        # the reservoir instead of leaving it at the day-0 field.
-        # Runs AFTER the polar refresh on purpose -- that block rewrites qfroz at
-        # ALL levels on polar rows, so it would otherwise undo the BC_BOT_AER
-        # scaling on the bottom face at high latitudes.
-        if ADV_WCONT:
-            num_r, mas_r = _bcp['wtop'] if _bcp else aer_fill(it1, lev_top)
-            qfroz = qfroz.at[:NA, :N_BC_TOP].set(jnp.asarray(num_r))
-            qfroz = qfroz.at[NA:2*NA, :N_BC_TOP].set(jnp.asarray(mas_r))
-            num_r, mas_r = _bcp['wbot'] if _bcp else aer_fill(it1, lev_bot)
-            qfroz = qfroz.at[:NA, -N_BC_BOT:].set(jnp.asarray(num_r) * BC_BOT_AER)
-            qfroz = qfroz.at[NA:2*NA, -N_BC_BOT:].set(jnp.asarray(mas_r) * BC_BOT_AER)
-            qfroz = qfroz.at[2*NA, :N_BC_TOP].set(jnp.asarray(so2_top))
-            qfroz = qfroz.at[2*NA+1, :N_BC_TOP].set(jnp.asarray(h2so4_top))
-            qfroz = qfroz.at[2*NA, -N_BC_BOT:].set(jnp.asarray(so2_bot))
-            qfroz = qfroz.at[2*NA+1, -N_BC_BOT:].set(jnp.asarray(h2so4_bot))
+        # ---- 4. boundary refresh for the NEXT step's advection: polar cap
+        # (freeze target) and, with ADV_WCONT, the open-face reservoir ----
+        qfroz = refresh_qfroz(qfroz, it1, gas_top=(so2_top, h2so4_top),
+                              gas_bot=(so2_bot, h2so4_bot), bcp=_bcp)
 
         if PROFILE:
             print(f"  [prof] s={s} bc+polar={time.time()-tb:.2f}s", flush=True)
@@ -3740,7 +3960,7 @@ def main():
             _lnD = np.log(DP_BIN)[:, None, None, None]                 # ln nm
             _nw = np.maximum(_ntot, 1e-300)
             _lndg = (_n3 * _lnD).sum(axis=0) / _nw
-            _sig = np.exp(np.sqrt(np.maximum((_n3 * (_lnD - _lndg) ** 2).sum(axis=0) / _nw, 0.0)))
+            _sigg = np.exp(np.sqrt(np.maximum((_n3 * (_lnD - _lndg) ** 2).sum(axis=0) / _nw, 0.0)))
             _lndm = (_m3 * _lnD).sum(axis=0) / np.maximum(_mtot, 1e-300)
             if WET_OPTICS:
                 _wt3 = settling.equilibrium_wt_field(T3d, rh3d)
@@ -3756,7 +3976,7 @@ def main():
                        hr_kday=np.asarray(hr_kday, np.float32),
                        ntot=_ntot.astype(np.float32), mtot=_mtot.astype(np.float32),
                        dg_num_nm=np.where(_has, np.exp(_lndg), 0.0).astype(np.float32),
-                       sigma_g=np.where(_has, _sig, 0.0).astype(np.float32),
+                       sigma_g=np.where(_has, _sigg, 0.0).astype(np.float32),
                        dg_mass_nm=np.where(_mtot > 0, np.exp(_lndm), 0.0).astype(np.float32),
                        deff_wet_nm=np.where(_has, _deff * 1e9, 0.0).astype(np.float32),
                        plev_pa=PLEV_PA, lat=lat, lon=lon, dp_bin_nm=DP_BIN,
@@ -3806,7 +4026,14 @@ def main():
             # ALL THREE writes below are atomic (savez_atomic) -- plain np.savez
             # here cost the prod1yr frames history to an OOM kill mid-write.
             if len(frame_hours) % CKPT_EVERY_FRAMES == 0 or s == N_STEPS - 1:
-                savez_atomic(f'coupled_frames_{OUT_TAG}_ckpt.npz',
+                # thunks: under CKPT_ASYNC=0 each dict is built right before its
+                # own write (as the inline calls did); under CKPT_ASYNC=1 all
+                # three are built now, on this thread, and written in the
+                # background. _h makes the 3-D state a private host copy then.
+                _h = np.array if CKPT_ASYNC else np.asarray
+                _tck = time.time()
+                _ck_batch = [
+                    (f'coupled_frames_{OUT_TAG}_ckpt.npz', lambda: dict(
                          frame_hours=np.array(frame_hours),
                          frames_num=np.stack(frames_num), frames_mas=np.stack(frames_mas),
                          frames_dT=np.stack(frames_dT),
@@ -3817,24 +4044,26 @@ def main():
                          # the vertical/horizontal axes, so a zonal frame is
                          # plottable from this file alone rather than needing the
                          # final state beside it
-                         plev_pa=PLEV_PA, lat=lat, lon=lon, **_zm_arrays())
-                savez_atomic(f'coupled_timeseries_{OUT_TAG}_ckpt.npz', N0=N0, M0=M0,
+                         plev_pa=PLEV_PA, lat=lat, lon=lon, **_zm_arrays())),
+                    (f'coupled_timeseries_{OUT_TAG}_ckpt.npz', lambda: dict(
+                         N0=N0, M0=M0,
                          inj_cfg=INJ_CFG, inj_cfg_keys=INJ_CFG_KEYS,
                          phys_cfg=PHYS_CFG, phys_cfg_keys=PHYS_CFG_KEYS,
-                         **{k: np.array(v) for k, v in ts.items()})
+                         **{k: np.array(v) for k, v in ts.items()})),
+                ]
                 # full 3-D prognostic state + every cumulative counter, so RESUME=1
                 # can pick the run up from here. Written LAST, so the state is never
                 # newer than the frames/ts it is meant to agree with -- a kill between
                 # the writes leaves them AHEAD of the state instead, which the RESUME
                 # branch trims back (see 'frames/ts ahead of the state' there).
                 if STATE_CKPT:
-                    savez_atomic(f'coupled_state_{OUT_TAG}_ckpt.npz',
+                    _ck_batch.append((f'coupled_state_{OUT_TAG}_ckpt.npz', lambda: dict(
                              s_done=s, nbins=NA, nlev=nlev, nlat=nlat, nlon=nlon,
                              step_hours=STEP_HOURS,
-                             num=np.asarray(num), mas=np.asarray(mas),
-                             so2=np.asarray(so2), h2so4=np.asarray(h2so4),
-                             dT_rad=np.asarray(dT_rad),
-                             hr_kday=np.asarray(hr_kday),
+                             num=_h(num), mas=_h(mas),
+                             so2=_h(so2), h2so4=_h(h2so4),
+                             dT_rad=_h(dT_rad),
+                             hr_kday=_h(hr_kday),
                              N0=N0, M0=M0, N0i=N0i, M0i=M0i, S0=S0,
                              clip_add_cum=clip_add_cum, clip_rem_cum=clip_rem_cum,
                              nfloor_cum=nfloor_cum, inj_cum=inj_cum,
@@ -3847,8 +4076,19 @@ def main():
                              arf_hist=np.array(list(arf_hist)),
                              inj_cfg=INJ_CFG, phys_cfg=PHYS_CFG,
                              phys_cfg_keys=PHYS_CFG_KEYS,
-                             grid_cfg=GRID_CFG, grid_cfg_keys=GRID_CFG_KEYS)
+                             grid_cfg=GRID_CFG, grid_cfg_keys=GRID_CFG_KEYS)))
+                _ckw.submit(_ck_batch)
+                del _ck_batch
+                if PROFILE:
+                    print(f"  [prof] s={s} ckpt={time.time()-_tck:.2f}s "
+                          f"({'async: snapshot+queue' if CKPT_ASYNC else 'sync write'})",
+                          flush=True)
 
+    # the last checkpoint must be on disk before the run reports done
+    _ckw.join()
+    if CKPT_ASYNC and PROFILE:
+        print(f"  [prof] ckpt writer: main thread waited {_ckw.t_wait:.2f}s in total",
+              flush=True)
     print(f"\n{'='*60}\nComplete in {time.time()-t0:.0f}s\n{'='*60}", flush=True)
 
     # ---- save ----]

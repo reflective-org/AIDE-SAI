@@ -122,8 +122,14 @@ from fct_fast import advect_step_batch as _fast_advect
 #             on the top EMU_PHYS_TOP fraction of cells by sulfur (the plume cores
 #             the network was not trusted with). microphysics/tomas_emulator.py;
 #             model code vendored in microphysics/tomas_emulator_code/. Needs torch.
+#   mam4      MAM4-JAX MODAL microphysics via microphysics/mam4_adapter.py
+#             (models/MAM4-JAX; preset cesm_mam4). The prognostic aerosol is
+#             4 modes x (number, SO4) instead of 40 bins, so this engine also
+#             rebinds coupling.py's aerosol-representation hooks (below);
+#             settling, optics and the size diagnostics see the modes cut onto
+#             the 40 TOMAS bins. MAM4_PHYS=swap|stock picks the physics set.
 MICRO_ENGINE = os.environ.get('MICRO_ENGINE', 'fast').lower()
-_ENGINES = ('fast', 'full', 'emulator')
+_ENGINES = ('fast', 'full', 'emulator', 'mam4')
 _ELSEWHERE = "it is not part of this repo"
 if MICRO_ENGINE not in _ENGINES:
     sys.exit(f"driver_fast: MICRO_ENGINE must be one of {_ENGINES}; got {MICRO_ENGINE!r}")
@@ -131,6 +137,9 @@ for _k in ('MICRO_REF', 'MICRO_SAMPLE_EVERY'):
     if os.environ.get(_k, '') not in ('', '0'):
         sys.exit(f"driver_fast: {_k} (engine A/B / emulator training samples) -- {_ELSEWHERE}")
 _need = {MICRO_ENGINE}
+if MICRO_ENGINE == 'mam4' and os.environ.get('AER_SRC', 'mam4').lower() != 'mam4':
+    sys.exit("driver_fast: MICRO_ENGINE=mam4 initialises its modal state from the "
+             "archive's MAM4 modes; AER_SRC=carma has no modal form")
 
 # The adapter imports coupling.py, so it too must stay below the setdefault
 # block above.
@@ -141,11 +150,23 @@ C.PHYS_CFG[list(C.PHYS_CFG_KEYS).index('MICRO_ENGINE=full')] = float(
     C.MICRO_MODE == 'full' and MICRO_ENGINE == 'full')
 if 'fast' in _need:
     from tomas_fast import (run_microphysics_full_fast, N_FAST_STEPS, FAST_DT,
-                            FAST_CELL_CAP, FAST_SORT)
+                            FAST_CELL_CAP, FAST_SORT, MICRO_WRAP_DEVICE,
+                            FAST_MULTIGPU, _n_devices)
     _ENGINE_FN['fast'] = run_microphysics_full_fast
 if 'emulator' in _need:
     import tomas_emulator
     _ENGINE_FN['emulator'] = tomas_emulator.run_microphysics_full_emulator
+if 'mam4' in _need:
+    # imports coupling.py: below the setdefault block, as for tomas_fast
+    import mam4_adapter as M
+    # the aerosol-representation hooks (coupling.py, 'aerosol-representation
+    # seam'): without them coupling's main loop would slice the 8-row modal
+    # stack as 40 bins and settle modes as bins
+    C.AER_NROWS = M.NMODE
+    C.AER_FILL_FN = M.modal_fill
+    C.aer_to_bins = M.aer_to_bins
+    C.aer_settle = M.settle_modal
+    _ENGINE_FN['mam4'] = M.run_microphysics_full_mam4
 # OH sampling: the SZA parabola is evaluated at C.OH_SUBSTEPS (default 60)
 # substep centres per step; MICRO=full holds each sample over its dev steps.
 
@@ -193,10 +214,21 @@ _micro_fn = _ENGINE_FN[MICRO_ENGINE]
 C.run_microphysics_full = _micro_fn
 
 
+def _wrap_desc():
+    # MICRO_WRAP_DEVICE=1 is not used under FAST_MULTIGPU on >1 device (the
+    # numpy wrapper runs); say so, so the header names the path that runs.
+    if MICRO_WRAP_DEVICE and FAST_MULTIGPU and _n_devices() > 1:
+        return "1 -> 0 (FAST_MULTIGPU on >1 device: the numpy wrapper runs)"
+    return str(int(MICRO_WRAP_DEVICE))
+
+
 def _describe(engine):
+    if engine == 'mam4':
+        return M.describe()
     if engine == 'fast':
         return (f"tomas_jax.fast.run_fast  ({N_FAST_STEPS} steps x {FAST_DT:.0f}s, "
-                f"cap {FAST_CELL_CAP} cells/chunk, sort={FAST_SORT})")
+                f"cap {FAST_CELL_CAP} cells/chunk, sort={FAST_SORT}, "
+                f"MICRO_WRAP_DEVICE={_wrap_desc()})")
     if engine == 'emulator':
         return tomas_emulator.describe()
     return _describe_dev_chain()
@@ -211,7 +243,8 @@ if MICRO_ENGINE != 'full':
 print("=" * 60, flush=True)
 _ENGINE_TITLE = {'fast': 'tomas_jax.fast (GPU-fast reduced model)',
                  'full': 'tomas-jax dev make_step (coupling.py MICRO=full)',
-                 'emulator': 'TOMAS EMULATOR (cs_b student + tomas_jax.fast on the top cells)'}
+                 'emulator': 'TOMAS EMULATOR (student network + tomas_jax.fast on the top cells)',
+                 'mam4': 'MAM4-JAX modal microphysics (microphysics/mam4_adapter.py)'}
 print(f"COUPLING: {_ENGINE_TITLE[MICRO_ENGINE]} + "
       f"{C.AER_SRC.upper()} IC/BC", flush=True)
 print(f"  micro    : {_describe(MICRO_ENGINE)}", flush=True)
@@ -224,7 +257,9 @@ print((f"  advection: advection/sl_lr  {sl_lr.describe()}  "
       f"  advection: advection/fct_{_ADV_SCHEME}  (cfl={_ADV_CFL}, "
       f"{'f32' if _ADV_DTYPE is jnp.float32 else 'f64'})", flush=True)
 print(f"  OH       : " + (f"SZA curve sampled {C.OH_SUBSTEPS}x/step -> "
-                          f"per-inner-step profile into the engine" if C.OH_SZA
+                          + (f"block-mean onto the {M.N_INNER} MAM4 core steps"
+                             if MICRO_ENGINE == 'mam4' else
+                             "per-inner-step profile into the engine") if C.OH_SZA
                           else "CESM field, constant over step"), flush=True)
       # read from coupling (not os.environ): AER_SRC is no longer forced here, so
       # the env key may be absent entirely and coupling.py owns the 'mam4' default
@@ -232,6 +267,10 @@ print(f"  IC/BC    : AER_SRC={C.AER_SRC} "
       + ("(per-step dynamic from CESM h1)" if C.AER_SRC == 'mam4'
          else "(STATIC reservoir, built once)")
       + f"   bins={C.NBINS} (native)", flush=True)
+if MICRO_ENGINE == 'mam4':
+    print(f"  state    : {M.NMODE} modes x (num, so4) = {2*M.NMODE} aerosol rows + SO2 + "
+          f"H2SO4 = {2*M.NMODE+2} advected tracers; bins only for optics, settling "
+          f"and diagnostics (modes_to_bins, {C.NBINS} bins)", flush=True)
 print("=" * 60, flush=True)
 
 if __name__ == '__main__':
