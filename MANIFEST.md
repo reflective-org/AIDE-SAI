@@ -62,8 +62,15 @@ hard-coded launcher presets that are visible only by diffing branches.
 | `jcm_numerical` | jcm-strat AL7h70, 6-hourly (`MET_SRC=jcm`, `JCM_DIR` at its default `/data/JCM_stripped/jcm-strat/runs/p31/p31_AL7h70`) | T63 Gaussian 96 × 192, 47 levels 1.01–137.8 hPa | `inputs/bc_clim/bc_clim_jcm.npz` (the CESM climatology regridded by `scripts/met/regrid_clim_to_grid.py`) | the 2-year JCM run `jcm_1yr_inj6_30NS`, bit-identically with `ADV_SL_RHONORM=0` and the perf switches off (`RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`); with the perf defaults (on) within run-to-run GPU noise; `ADV_SL_RHONORM=1` (default since PR #4, merged into dev 2026-11-24) is a real change, § sl_lr level air mass |
 | `cesm_mam4` | as `cesm_numerical` | as `cesm_numerical` | as `cesm_numerical` | nothing yet (new 2026-11-28): `cesm_numerical`'s body plus `MICRO_ENGINE=mam4`, `MAM4_PHYS=swap` and the `mam4-jax` slot; the microphysics A/B of the CCMI runs (§ Code state, "MAM4-JAX engine") |
 | `jcm_online_numerical` | jcm-strat AL7h **run live**, 6-hourly (`MET_SRC=jcm_online`; code from the `jcm-strat` slot, `models/jcm-strat` f3c2070; started from the same `JCM_DIR` chain) | as `jcm_numerical` | as `jcm_numerical` | the knob values and pins of the 1-year run `jcm_online_1yr_inj6_30NS` (2026-11-19) — **statistically, not bitwise**: jcm-strat on GPU is not deterministic run to run (§ Code state); that run had `ADV_SL_RHONORM=0` and the perf switches at 0, and their defaults (on) are untested on this linking (`RAD_FAST` adds ~2 GB on the GPU jcm-strat shares) |
+| `cesm_ctm_emulated` (2026-11-25) | as `cesm_numerical` | as `cesm_numerical` | as `cesm_numerical` | — new; the offline-CTM (no feedback) emulated counterpart of `cesm_numerical`. Differs from `cesm_met_emulated` in: `EMU_STUDENT` g2b (copied to `/mnt/nvme_stage/aide_sai_emulated/tomas_student_g2b/`, sha256 in its SHA256SUMS), routing `EMU_PHYS_TOP=0.003 EMU_PHYS_NUM=0 EMU_ONLINE_CORR=0 EMU_TRIAGE=0` (plume only), `EMU_CHEM_GAS=nuc`, radem gen4 f09, `RADEM_PHYS_FALLBACK=20 RADEM_HR_GUARD=100 RADEM_RETRY=1`. Resolves the knob values of the 1-year gate runs `g2b_nuc_inj` / `g2b_nuc_ctrl` (dry run compared with their logs; `EMU_CHEM_GAS=nuc` was exported in those runs, now a knob). Scored: inj within the limits (AOD 3, N 5, reff 3, ARF 5, M 2 %) through day 180, day 365 N +5.90 / reff −3.99 %; ctrl AOD −2.25/−6.68/−10.05/−15.91 % at days 90/180/270/365; 0 radem fallbacks; ~1 h per model year. Known issue: 2 of 8 non-benchmark g2b 1-year trajectories went NaN in one step (under investigation) |
+| `jcm_ctm_emulated` (2026-11-25) | as `jcm_numerical` | as `jcm_numerical` | as `jcm_numerical` | — new; as `cesm_ctm_emulated` on the JCM grid with radem gen4 JCM; the knob values of the 1-year gate run `jcm_g2b_nuc_inj`. Injection arm only scored (no JCM numerical control): day 90 AOD +2.73 / N +1.57 / ARF +6.30 %, day 180 AOD +0.24 / N +2.96 %, day 270 AOD −4.06 / N +9.11 %, day 365 AOD −5.23 / N +8.57 / reff −2.57 / ARF −3.28 / M −0.89 %; 0 radem fallbacks; 46 min per model year |
+| `jcm_emulated_p2` (2026-11-25) | the JCM emulator P2@200 **in the loop** on its own grid (`MET_SRC=emu`; P2's T63 L95 is the JCM grid, so no interpolation) | as `jcm_numerical` | as `jcm_numerical` | — new; the `jcm_ctm_emulated` aerosol/radiation pieces with the P2@200 atmosphere (`--h0 8766`). 2-year runs `je_p2_g2b_*` finite to day 730 with 0 radem fallbacks; vs the archived-met reference FAILS (day 730 AOD +16.0 %, N +13.2 %, reff -6.3 %, M +15.6 %), attributed to the P2 atmosphere (physics on P2 vs archived met: AOD +16.9 %, M +15.8 % at day 730); emulators vs physics on P2 within AOD -5.7 / N +3.6 / reff -5.3 / M -1.1 % over 2 years. Chosen over M3@500 (stable too, 914 radem fallbacks; its preset deleted 2026-11-26) |
 
-All three also set `BC_SRC=clim`, `INIT_BIN=so4`, `ADV_VPOS=1` and, since
+The emulated presets name the weights by absolute path (`EMU_STUDENT`, `EMU_CKPT`,
+`EMU_NORM`, `RADEM_CKPT`, `ATM_BUNDLE`): machine paths, like `jcm_online_numerical`'s, until the
+weights are hosted. Their sha256 are in docs/EMULATED_LINKING.md.
+
+All three numerical presets also set `BC_SRC=clim`, `INIT_BIN=so4`, `ADV_VPOS=1` and, since
 2026-11-24, `FRAME3D=1 FRAME3D_EVERY=21` (output-only: the full 3-D state every
 5.25 days, rotating through the four UTC hours, ~33 GB/yr on f09 and ~22 GB/yr on
 T63; the JCM runs above wrote none, and without 3-D frames no time-mean map or
@@ -468,6 +475,42 @@ any directory. What they take from the cwd is the checkpoint they read
 `validate_radiation.py` drops its figure.
 
 ## Code state — why the defaults are what they are
+
+- **Merge of `main` (MAM4-JAX engine, per-site injection, perf switches, RESUME boundary refresh) into the
+  emulated linkings (2026-12-01).** Both sides kept: `MICRO_ENGINE` is `fast|full|emulator|mam4`; the KNOBS table
+  carries both the `EMU_*`/`RADEM_*` and the `MAM4_*`/`MICRO_WRAP_DEVICE` knobs; `refresh_qfroz` (main) takes the
+  boundary reads the BC prefetch thread already made (`bcp=`, same functions and arguments). `PHYS_CFG` appends main's
+  `ADV_SL_RHONORM`, `MAM4_PHYS` first, then `RAD_ENGINE=radem`, `RAD_REF_INTERP_H`, `MET_SRC=emu`, `ATM_FEEDBACK`;
+  RESUME now matches the stamp **by key name** when the checkpoint stores `phys_cfg_keys` (each branch had appended
+  different keys at the same positions). Fixed: the frames3d writer's `sigma_g` array shadowed the radem anchor helper
+  `_sig` (any `FRAME3D=1` + `RAD_ENGINE=radem` run died at the next anchor: `'numpy.ndarray' object is not callable`);
+  `run_prod.py --help` crashed on a literal `%` in a knob's help text.
+  **Tests** (24 h unless noted, 6 Tg/yr +-30 deg 180E 55 hPa, perf switches 0, `RAD_REF_CACHE=0`): `cesm_numerical` and
+  `cesm_mam4` merged vs `origin/main`, and `cesm_ctm_emulated` and `jcm_emulated_p2` (`--h0 8766`, `ADV_SL_RHONORM=0`)
+  merged vs `origin/feat/emulated-linking`: every array of the final, state, timeseries and frame files bit-identical
+  apart from the appended `phys_cfg`/`inj_cfg` stamps (one of three `jcm_emulated_p2` runs, on a shared GPU, differed
+  in the radem diagnostics only at 3e-4 rel from step 0; its repeat was bit-identical, as were two feat runs: GPU
+  run-to-run noise). `cesm_ctm_emulated` 24 h + RESUME to 48 h vs 48 h straight: all 34 state arrays bit-identical;
+  a feat-branch checkpoint resumes with no spurious physics warning; `FRAME3D=1 FRAME3D_EVERY=1` 54 h: runs (crashed
+  before). CI scripts and ruff pass; all presets dry-run.
+  **Decided (user, 2026-12-01):** the emulated presets take main's defaults (`ADV_SL_RHONORM=1`, perf switches on),
+  so they differ from the numerical presets only in the emulated slots. **Their gate numbers in this file were
+  measured with `ADV_SL_RHONORM=0` and the switches off** (the old defaults); to reproduce those runs set
+  `ADV_SL_RHONORM=0 RAD_FAST=0 MICRO_WRAP_DEVICE=0 MAM4_BIN_DEVICE=0 ADV_SL_DEVICE_RESAMPLE=0 CKPT_ASYNC=0`.
+  **Removed (user, 2026-12-01):** the 2026-11-23 presets `cesm_met_emulated`, `cesm_emulated`, `jcm_met_emulated`,
+  `jcm_emulated` (cs_b student, radem gen3; the gen3 JCM checkpoint was never production-ready). Their results stay
+  in docs/EMULATED_LINKING.md; the files are in this merge's first parent (`git show 670e7eb:configs/<name>.env`).
+
+- **Emulated CTM presets and their code (2026-11-25; `configs/cesm_ctm_emulated.env`, `jcm_ctm_emulated.env`,
+  `jcm_emulated_p2.env`).** New knobs: `EMU_CHEM_GAS` (module default `relax`, unchanged;
+  the new presets set `nuc`), `EMU_CHEM_OHSUB` (default 0), `RADEM_PHYS_FALLBACK` (default 0 = off),
+  `RADEM_RETRY` (default 0) and `RADEM_HR_GUARD` (default 0 = off, so the 2026-11-23 presets behave as before; the
+  new presets set 100): a radem call above it (or non-finite) is recomputed serially and, unless `RADEM_RETRY=1` and
+  the recompute passes, the run stops instead of continuing on it (four P2-met runs had one call return global
+  garbage from a healthy state, not reproduced from the checkpoint).
+  `MET_SRC=emu` reads the analytic physics (`p20bt` | `al7h`) and the fixer / massfix recipe from the bundle's
+  `model.json` `run` section (absent = P2@200's p20bt, fixer 1, massfix 1, unchanged) and refuses a bundle whose
+  input layout differs. frames3d also carries the radiation's T column (`FRAME3D_TCOL`, default on, output-only).
 
 - **MAM4-JAX engine, `MICRO_ENGINE=mam4` (2026-11-28, user decision).**
   Ported from AIDE-SAI-link to repeat the CCMI runs with only the

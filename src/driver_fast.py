@@ -116,6 +116,12 @@ from fct_fast import advect_step_batch as _fast_advect
 #             (models/tomas-jax = gpu-fast 787c991), sulfate + water, 40 bins.
 #   full      coupling.run_microphysics_full: tomas-jax dev's make_step. Needs
 #             a dev checkout of models/tomas-jax; not usable on this pin.
+#   emulator  (2026-11-23, emulated linking) the TOMAS emulator: the cs_b student
+#             network (EMU_STUDENT, a PackTF transformer over the 40 bins) advances
+#             every cell one 6 h step in ONE forward pass, and tomas_jax.fast runs
+#             on the top EMU_PHYS_TOP fraction of cells by sulfur (the plume cores
+#             the network was not trusted with). microphysics/tomas_emulator.py;
+#             model code vendored in microphysics/tomas_emulator_code/. Needs torch.
 #   mam4      MAM4-JAX MODAL microphysics via microphysics/mam4_adapter.py
 #             (models/MAM4-JAX; preset cesm_mam4). The prognostic aerosol is
 #             4 modes x (number, SO4) instead of 40 bins, so this engine also
@@ -123,10 +129,8 @@ from fct_fast import advect_step_batch as _fast_advect
 #             settling, optics and the size diagnostics see the modes cut onto
 #             the 40 TOMAS bins. MAM4_PHYS=swap|stock picks the physics set.
 MICRO_ENGINE = os.environ.get('MICRO_ENGINE', 'fast').lower()
-_ENGINES = ('fast', 'full', 'mam4')
+_ENGINES = ('fast', 'full', 'emulator', 'mam4')
 _ELSEWHERE = "it is not part of this repo"
-if MICRO_ENGINE == 'emulator':
-    sys.exit(f"driver_fast: MICRO_ENGINE=emulator -- {_ELSEWHERE}")
 if MICRO_ENGINE not in _ENGINES:
     sys.exit(f"driver_fast: MICRO_ENGINE must be one of {_ENGINES}; got {MICRO_ENGINE!r}")
 for _k in ('MICRO_REF', 'MICRO_SAMPLE_EVERY'):
@@ -149,6 +153,9 @@ if 'fast' in _need:
                             FAST_CELL_CAP, FAST_SORT, MICRO_WRAP_DEVICE,
                             FAST_MULTIGPU, _n_devices)
     _ENGINE_FN['fast'] = run_microphysics_full_fast
+if 'emulator' in _need:
+    import tomas_emulator
+    _ENGINE_FN['emulator'] = tomas_emulator.run_microphysics_full_emulator
 if 'mam4' in _need:
     # imports coupling.py: below the setdefault block, as for tomas_fast
     import mam4_adapter as M
@@ -222,6 +229,8 @@ def _describe(engine):
         return (f"tomas_jax.fast.run_fast  ({N_FAST_STEPS} steps x {FAST_DT:.0f}s, "
                 f"cap {FAST_CELL_CAP} cells/chunk, sort={FAST_SORT}, "
                 f"MICRO_WRAP_DEVICE={_wrap_desc()})")
+    if engine == 'emulator':
+        return tomas_emulator.describe()
     return _describe_dev_chain()
 
 
@@ -234,6 +243,7 @@ if MICRO_ENGINE != 'full':
 print("=" * 60, flush=True)
 _ENGINE_TITLE = {'fast': 'tomas_jax.fast (GPU-fast reduced model)',
                  'full': 'tomas-jax dev make_step (coupling.py MICRO=full)',
+                 'emulator': 'TOMAS EMULATOR (student network + tomas_jax.fast on the top cells)',
                  'mam4': 'MAM4-JAX modal microphysics (microphysics/mam4_adapter.py)'}
 print(f"COUPLING: {_ENGINE_TITLE[MICRO_ENGINE]} + "
       f"{C.AER_SRC.upper()} IC/BC", flush=True)
