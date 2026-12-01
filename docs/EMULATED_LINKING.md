@@ -1,5 +1,11 @@
 # Emulated linkings
 
+> **2026-12-01:** the four presets this page was written about (`cesm_met_emulated`, `cesm_emulated`,
+> `jcm_met_emulated`, `jcm_emulated`) were removed from `configs/`; they are kept in commit 670e7eb.
+> The current emulated presets are `cesm_ctm_emulated`, `jcm_ctm_emulated` and `jcm_emulated_p2`
+> (MANIFEST.md has their settings and gate results). The design notes and benchmark records below still
+> describe the slots those presets use.
+
 Every slot that has an emulator runs it; transport (semi-Lagrangian `sl`, K=12) and settling
 (closed form) stay numerical. Two presets on the f09 grid:
 

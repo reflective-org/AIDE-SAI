@@ -402,20 +402,24 @@ reason for it, is in **[MANIFEST.md](./MANIFEST.md), the canonical reference
 for this tree**. Where `docs/` disagrees with it, MANIFEST is current. The full
 knob reference is [docs/CONFIGURATION.md](./docs/CONFIGURATION.md).
 
-## Emulated linkings (2026-11-23)
+## Emulated linkings
 
-Three presets put emulators in the slots (docs/EMULATED_LINKING.md has the design, the A/B
-benchmarks and what each change to the linked_emulator settings fixed):
+Three presets put emulators in the slots: the TOMAS emulator (`MICRO_ENGINE=emulator`, g2b
+student, the top 0.3 % of cells by sulfur on `tomas_jax.fast`) and the radem radiation emulator
+(`RAD_ENGINE=radem`, gen4, one checkpoint per grid). One-way, like every linking here.
 
-- `cesm_met_emulated`: CESM meteorology, the TOMAS emulator (`MICRO_ENGINE=emulator`) and the radem
-  radiation emulator (`RAD_ENGINE=radem`, gen3 f09). It differs from `cesm_numerical` only in the two
-  engines, so it is the attribution arm.
-- `cesm_emulated`: as above with the JCM emulator P2@200 stepped **in the loop** as the meteorology
-  (`MET_SRC=emu`, `src/met/met_emu.py`; run with `--h0 8766`, the bundle's one IC).
-- `jcm_met_emulated`: the TOMAS emulator on the JCM grid (`jcm_numerical`'s meteorology).
+- `cesm_ctm_emulated`: CESM meteorology on f09, an offline CTM. It differs from `cesm_numerical`
+  only in the two engines, so comparing the two measures the emulators' error.
+- `jcm_ctm_emulated`: the same on the JCM grid with `jcm_numerical`'s archived AL7h70 meteorology.
+- `jcm_emulated_p2`: the JCM emulator P2@200 stepped **in the loop** as the meteorology on its own
+  grid (`MET_SRC=emu`, `src/met/met_emu.py`; run with `--h0 8766`, the bundle's one IC). P2 is a
+  different climate from AL7h70, so its difference from `jcm_ctm_emulated` is mostly the atmosphere's.
 
-Transport and settling stay numerical. Weights are outside the repo (absolute paths in the presets,
-sha256 in the doc); torch, torch-harmonics and tree-math are needed (requirements.txt).
+Transport and settling stay numerical, with the same defaults as the numerical presets. Weights are
+outside the repo (absolute paths in the presets, sha256 in docs/EMULATED_LINKING.md); torch,
+torch-harmonics and tree-math are needed (requirements.txt). Gate results and known issues: MANIFEST.md.
+The 2026-11-23 presets (`cesm_met_emulated`, `cesm_emulated`, `jcm_met_emulated`, `jcm_emulated`;
+cs_b student, radem gen3) were removed on 2026-12-01; docs/EMULATED_LINKING.md keeps their results.
 
 ## Not part of this repo (yet)
 

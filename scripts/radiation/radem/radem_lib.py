@@ -9,7 +9,7 @@ The anomaly mode is INC(evolved, T+dT) + P(T, dT) - INC(reference, T).
 
 The radiation driver is built through coupling.py exactly as a run builds it, for
 WHATEVER LINKING THE ENVIRONMENT SELECTS: export a preset's knobs first (MET_SRC,
-BC_SRC, CLIM_FILE, ...; e.g. `set -a; . <(grep -v '^#' configs/jcm_met_emulated.env)`)
+BC_SRC, CLIM_FILE, ...; e.g. `set -a; . <(grep -v '^#' configs/jcm_ctm_emulated.env)`)
 or use --preset in label.py. The gen2 checkpoint (radem_gen2_20261119) was made on
 f09 with the AIDE-SAI-link campaign files; these scripts were ported from that
 tree (scripts/radem, 6c5094f) so the JCM grid can get its own nets.
