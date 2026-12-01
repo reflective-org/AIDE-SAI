@@ -223,6 +223,11 @@ EMU_SDPA = os.environ.get('EMU_SDPA', '0') == '1'
 EMU_ONE_CALL = os.environ.get('EMU_ONE_CALL', '0') == '1'
 EMU_OVERLAP = os.environ.get('EMU_OVERLAP', '0') == '1'     # perf (default OFF, measured no gain): physics cells on a worker thread, concurrent with the forward
 EMU_STUDENT = os.environ.get('EMU_STUDENT', '')
+# PROC_SCALE_{CHEM,NUCL,COAG,COND} (2026-11-29; AIDE-Microphysics research/rate_conditioned): process-rate multipliers. A rate-conditioned student (PackTF n_cond=20)
+# gets ln k as 4 extra cond channels (student_lib); the chem projection uses the same rates (k1*k_chem, sink*k_cond, nucleation uptake*k_nucl);
+# the routed physics cells get them through tomas_fast.py's own PROC_SCALE patch. Defaults 1.0 leave every code path unchanged.
+RK = {p: float(os.environ.get('PROC_SCALE_' + p, '1.0')) for p in ('CHEM', 'NUCL', 'COAG', 'COND')}
+if any(v != 1.0 for v in RK.values()): print('tomas_emulator: PROCESS RATE SCALES ACTIVE', RK, flush=True)
 _DT = torch.float16 if EMU_DTYPE == 'fp16' else torch.float32
 def _load_any(path, d, nl):
     if path.startswith('student:'):
@@ -518,6 +523,10 @@ if EMU_PHYS_EXACT or EMU_PHYS_PERCELL > 0 or EMU_PHYS_NPERSIST > 0:
                                 _skip_empty=True, n_persistent=EMU_PHYS_NPERSIST or 4096, num_warps=4)
     elif EMU_PHYS_NPERSIST > 0:
         _coag = _ft.partial(_coag, n_persistent=EMU_PHYS_NPERSIST)
+    if RK['COAG'] != 1.0:      # this swap replaces tomas_fast.py's rate-scaled wrapper (or wraps it a second time): scale exactly once, here
+        _coag_unscaled = (TF._o_cp if (EMU_PHYS_NPERSIST > 0 and not (EMU_PHYS_EXACT or EMU_PHYS_PERCELL > 0)) else _coag)
+        if _coag_unscaled is TF._o_cp: _coag_unscaled = _ft.partial(TF._o_cp, n_persistent=EMU_PHYS_NPERSIST)
+        _coag = lambda Nk, Mk, xk, temp, pres, boxvol, dt, **kw: _coag_unscaled(Nk, Mk, xk, temp, pres, boxvol, dt * RK['COAG'], **kw)
     _CPm.coagulation_step_pallas = _coag
 
 from tomas_jax.physics.so2_chemistry import calc_k1_so2_oh   # noqa: E402  (jax; coupling already imports tomas_jax)
@@ -751,7 +760,7 @@ def _nuc_A(T):
     from tomas_jax.fast.config import AVOGADRO, MW_H2SO4, MW_SO4
     conv = 1000.0 / MW_H2SO4 * AVOGADRO / C.BOXVOL
     kbn = torch.exp(_UBN - torch.exp(_VBN * (T / 1000.0 - _WBN)))
-    return kbn * EMU_FAST_FN_SCALE * (1e-6 * conv) ** _PBN * _MNUC * C.BOXVOL * (MW_H2SO4 / MW_SO4), _PBN
+    return RK['NUCL'] * kbn * EMU_FAST_FN_SCALE * (1e-6 * conv) ** _PBN * _MNUC * C.BOXVOL * (MW_H2SO4 / MW_SO4), _PBN
 
 
 def gas_split(H, S, produced, k1, OH13, Nk, Mk, Nk2, Mk2, CS, T, P, nuc=True):
@@ -776,7 +785,7 @@ def gas_split(H, S, produced, k1, OH13, Nk, Mk, Nk2, Mk2, CS, T, P, nuc=True):
             live = G > 1e-40
             gn = (G.clamp(min=1e-40) ** (1.0 - p) + (p - 1.0) * A * dt) ** (1.0 / (1.0 - p))
             G = torch.where(live, torch.minimum(gn, G), G)
-        G = G * torch.exp(-(CS0 + (CS - CS0) * ((i + 0.5) / ns)) * dt)
+        G = G * torch.exp(-RK['COND'] * (CS0 + (CS - CS0) * ((i + 0.5) / ns)) * dt)
     return G
 
 
@@ -792,6 +801,7 @@ def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P, OH13=None, Nk=None):
     bounds are restored per EMU_CHEM_NCLIP (0 legacy mass re-clip, 1 conserving).
     Torch float64 on the device."""
     H2net = H2
+    k1 = k1 * RK['CHEM']
     S2 = S * torch.exp(-k1 * OHbar * C.DT_MICRO)
     produced = (S - S2) * (_MW_H2SO4 / _MW_SO2)                     # kg H2SO4 made in the step
     avail = H + produced
@@ -816,14 +826,14 @@ def project_chem(Mk, H, S, Nk2, Mk2, H2, k1, OHbar, T, P, OH13=None, Nk=None):
         CS0, _ = cond_sink(Nk, Mk, T, P)
         Hc, Sc = H.clone(), S.clone()
         for j in range(O12.shape[0]):
-            CSj = CS0 + (CS - CS0) * ((j + 0.5) / O12.shape[0])
+            CSj = RK['COND'] * (CS0 + (CS - CS0) * ((j + 0.5) / O12.shape[0]))
             Sn = Sc * torch.exp(-k1 * O12[j] * dts); pr = (Sc - Sn) * (_MW_H2SO4 / _MW_SO2) / dts
             hs = pr / CSj.clamp(min=1e-30)
             Hc = torch.where(CSj > 0.0, hs + (Hc - hs) * torch.exp(-CSj * dts), Hc + pr * dts); Sc = Sn
         H2 = torch.minimum(Hc, avail)
     else:
-        hss = (produced / C.DT_MICRO) / CS.clamp(min=1e-30)
-        H2 = torch.where(CS > 0.0, hss + (H - hss) * torch.exp(-CS * C.DT_MICRO), avail)
+        hss = (produced / C.DT_MICRO) / (RK['COND'] * CS).clamp(min=1e-30)
+        H2 = torch.where(CS > 0.0, hss + (H - hss) * torch.exp(-RK['COND'] * CS * C.DT_MICRO), avail)
         H2 = torch.minimum(H2, avail)
     if EMU_CHEM_GAS == 'switch' and Nk is not None:
         nuc = Nk2.sum(1) > EMU_CHEM_GAS_NUC * Nk.sum(1)

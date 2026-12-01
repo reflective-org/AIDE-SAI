@@ -74,6 +74,21 @@ FAST_MULTIGPU  = os.environ.get('FAST_MULTIGPU', '0') != '0'
 # FAST_MULTIGPU over >1 device keeps the numpy path.
 MICRO_WRAP_DEVICE = os.environ.get('MICRO_WRAP_DEVICE', '1') != '0'
 
+# PROC_SCALE_{CHEM,NUCL,COAG,COND} = k multiplies that process's rate by running it with dt*k inside
+# every 360-s fast step (each process is autonomous over its step, so dt*k == rate*k).
+PROC_SCALE = {p: float(os.environ.get(f'PROC_SCALE_{p}', '1.0')) for p in ('CHEM', 'NUCL', 'COAG', 'COND')}
+if any(v != 1.0 for v in PROC_SCALE.values()):
+    import tomas_jax.fast.step as _S
+    import tomas_jax.fast.coagulation_pallas as _CP
+    import tomas_jax.fast.coagulation as _CX
+    _o_chem, _o_nucl, _o_cond, _o_cp, _o_cx = (_S.so2_oxidation, _S.nucleation_step, _S.condensation_step,
+                                               _CP.coagulation_step_pallas, _S.coagulation_step)
+    _S.so2_oxidation = lambda Gc, temp, pres, rh, dt, oh: _o_chem(Gc, temp, pres, rh, dt * PROC_SCALE['CHEM'], oh)
+    _S.nucleation_step = lambda Nk, Mk, Gc, temp, boxvol, dt, fn_scale=1.0: _o_nucl(Nk, Mk, Gc, temp, boxvol, dt * PROC_SCALE['NUCL'], fn_scale)
+    _S.condensation_step = lambda Nk, Mk, Gc, xk, temp, pres, boxvol, dt, **kw: _o_cond(Nk, Mk, Gc, xk, temp, pres, boxvol, dt * PROC_SCALE['COND'], **kw)
+    _CP.coagulation_step_pallas = lambda Nk, Mk, xk, temp, pres, boxvol, dt, **kw: _o_cp(Nk, Mk, xk, temp, pres, boxvol, dt * PROC_SCALE['COAG'], **kw)
+    _S.coagulation_step = lambda Nk, Mk, xk, temp, pres, boxvol, dt, **kw: _o_cx(Nk, Mk, xk, temp, pres, boxvol, dt * PROC_SCALE['COAG'], **kw)
+    print(f"tomas_fast: PROCESS RATE SCALES ACTIVE {PROC_SCALE}", flush=True)
 # number of inner fast steps that fill one coupling step (6 h / FAST_DT)
 N_FAST_STEPS = int(round(C.DT_MICRO / FAST_DT))
 
