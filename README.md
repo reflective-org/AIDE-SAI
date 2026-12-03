@@ -295,7 +295,7 @@ listed variables or flags at your own copies.
 
 | input | needed by | default on this machine | override |
 |---|---|---|---|
-| CESM2 h1 hourly archive (FWHIST, f09; ~23 TB as archived) | `cesm_numerical`, at run time for U/V/OMEGA/T only (the climatology serves the rest) | `/data/cesm2.1.5_output/histSST/f.e21.FWHIST.f09_f09_mg17.atmos-scale_fixedSST_1996-2014.001/archive/atm/proc/tseries` | `CESM_DIR`, `CESM_PREFIX`, `CESM_SUF`. Layout: `$CESM_DIR/hour_1/$CESM_PREFIX.h1.<VAR>$CESM_SUF` ([inputs/README.md](./inputs/README.md)) |
+| CESM2 h1 hourly archive (FWHIST, f09; ~23 TB as archived) | `cesm_numerical`, at run time for U/V/OMEGA/T only (the climatology serves the rest) | `/data/cesm2.1.5_output/histSST/f.e21.FWHIST.f09_f09_mg17.atmos-scale_fixedSST_1996-2014.001/archive/atm/proc/tseries` | `CESM_DIR`, `CESM_PREFIX`, `CESM_SUF`. Layout: `$CESM_DIR/hour_1/$CESM_PREFIX.h1.<VAR>$CESM_SUF`, or `hour_6/` with `CESM_MET_STEP_H=6` ([inputs/README.md](./inputs/README.md)) |
 | CESM climatology `bc_clim.npz` (~3.2 GB) | `cesm_numerical` | `inputs/bc_clim/bc_clim.npz` (in the checkout, gitignored) | `--clim-file`. Build with `scripts/met/make_bc_climatology.py`, a one-time pass over the archive's monthly stream plus an h1 sub-sample for H2SO4 |
 | jcm-strat run directory (AL7h70 chain) | `jcm_numerical`; `jcm_online_numerical` (only its 1 January checkpoints, the last output frame before them, and the 1996 segment's resolved Hydra config) | `/data/JCM_stripped/jcm-strat/runs/p31/p31_AL7h70` (read-only) | `--jcm-dir`, `--jcm-template` |
 | jcm-strat interpreter (Python 3.11 venv) | `jcm_online_numerical` | `/data/JCM_stripped/jcm-strat/.venv/bin/python` (set by the preset) | `--jcm-py` |

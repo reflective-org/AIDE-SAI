@@ -111,7 +111,9 @@ beside them, gitignored. The key hashes everything that determines the fields:
 the archive file, the band and radiation levels, the grid, the optics flags and
 tables, the gases, the surface constants, the reference-aerosol source and
 binning (`coupling.rad_ref_src()`), the solar geometry (only when it is not
-`instant`, so older caches keep their directory) and the commit of the
+`instant`, so older caches keep their directory), the archive cadence (only when
+`CESM_MET_STEP_H` is not 1: the `hour_6` files share the `hour_1` basenames, and the
+split is deliberately conservative, so a 6-hourly run builds its own cache) and the commit of the
 jax-rrtmgp checkout **actually in use** (`RRTMGP_PATH`, set by the preset's
 `jax-rrtmgp` slot) — a change to any of them gets a fresh directory, never a
 stale field. Fields per hour:

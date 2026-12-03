@@ -18,7 +18,8 @@ One `.npz` per absolute archive hour under
     <root>/<key>/h<hour:06d>.npz          + <root>/<key>/key.json
 where <key> is a hash of everything that determines the fields: the CESM
 case, the band levels, the optics flags/tables, the gases, the reference
-aerosol source and binning, and the jax-rrtmgp commit. A change to any of
+aerosol source and binning, the archive cadence when CESM_MET_STEP_H != 1,
+and the jax-rrtmgp commit. A change to any of
 those gets a fresh directory rather than silently stale fields.
 
 Entries can be PARTIAL. The in-loop miss path (coupling.py) stores just the

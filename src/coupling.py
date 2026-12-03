@@ -280,8 +280,21 @@ HDIR   = os.environ.get('CESM_DIR',
          'archive/atm/proc/tseries')
 PREFIX = os.environ.get('CESM_PREFIX',
          'f.e21.FWHIST.f09_f09_mg17.atmos-scale_fixedSST_1996-2014.001.cam')
-H1     = f'{HDIR}/hour_1/{PREFIX}.h1'
 SUF_H  = os.environ.get('CESM_SUF', '.1996010100-2014123100.nc')
+# CESM_MET_STEP_H (2026-12-03): the cadence of the archive files read. 1
+# (default) = $CESM_DIR/hour_1, as always. 6 = $CESM_DIR/hour_6, the 6-hourly
+# records of the same h1 stream; every archive file is then served through an
+# hour-indexed view (_StridedArchive below), so hour h is record h/6 and every
+# caller keeps indexing hours. An hour off the 6-h grid is REFUSED, never
+# rounded: the run must only ever need the step ends (STEP_HOURS a multiple, H0
+# on the grid, ADV_SL_HOURLY=0, and the hourly albedo window served by the
+# climatology, i.e. BC_SRC=clim). The hour_6 records are the hour_1 records at
+# hours 0, 6, 12, ... (checked bit for bit on U/V/OMEGA/T/OH/Q, 1996-1997), so
+# a run that reads only step ends gives the same inputs either way.
+CESM_MET_STEP_H = int(os.environ.get('CESM_MET_STEP_H', '1'))
+if CESM_MET_STEP_H not in (1, 6):
+    raise SystemExit(f"CESM_MET_STEP_H={CESM_MET_STEP_H} is not valid: 1 | 6")
+H1     = f'{HDIR}/hour_{CESM_MET_STEP_H}/{PREFIX}.h1'
 
 PS_REF   = 1.0e5          # reference surface pressure for level pressures (fct convention)
 P_LO_HPA = float(os.environ.get('P_LO_HPA', '1.0'))    # top of band
@@ -473,6 +486,16 @@ if BC_SRC not in ('cesm', 'clim'):
     raise SystemExit(f"BC_SRC={BC_SRC!r} is not valid: cesm | clim")
 if BC_SRC == 'clim' and not CLIM_FILE:
     raise SystemExit("BC_SRC=clim needs CLIM_FILE (a scripts/met/make_bc_climatology.py output)")
+if CESM_MET_STEP_H != 1:
+    _why = [w for w, bad in (
+        (f"MET_SRC={MET_SRC} (only MET_SRC=cesm reads the archive's meteorology)", MET_SRC != 'cesm'),
+        (f"STEP_HOURS={STEP_HOURS} (must be a multiple)", STEP_HOURS % CESM_MET_STEP_H),
+        (f"H0={H0} (must be on the grid)", H0 % CESM_MET_STEP_H),
+        ("ADV_SL_HOURLY=1 (reads every hour)", ADV_SL_HOURLY),
+        ("BC_SRC=cesm (the radiation's albedo window reads hourly surface fluxes)", BC_SRC != 'clim'),
+    ) if bad]
+    if _why:
+        raise SystemExit(f"CESM_MET_STEP_H={CESM_MET_STEP_H} cannot serve this run: " + '; '.join(_why))
 # ADV_PASSIVE=1 (2026-11-05): the passive-tracer transport TEST. Instead of the
 # 80 bin moments, ONE tracer -- the total sulfate mass per cell -- is advected
 # (plus SO2 and H2SO4 as before), and every bin's number and mass in a cell is
@@ -1878,11 +1901,60 @@ def open_var(var):
             f"              CESM_SUF={SUF_H}\n"
             "  This repo does not ship the meteorology (it is ~TB of CESM h1\n"
             "  output). Point CESM_DIR at an archive holding\n"
-            f"  hour_1/<prefix>.h1.{var}<suffix>, or override the prefix/suffix\n"
+            f"  hour_{CESM_MET_STEP_H}/<prefix>.h1.{var}<suffix> (CESM_MET_STEP_H={CESM_MET_STEP_H}), or override the prefix/suffix\n"
             "  if your files are named differently. Variables needed: see\n"
             "  docs/COUPLING_VARIABLES.md.")
-    print(f"  opening {fn.split('/')[-1]}", flush=True)
-    return xr.open_dataset(fn)
+    print(f"  opening {fn.split('/')[-1]}"
+          + (f" (hour_{CESM_MET_STEP_H}, served by the hour)" if CESM_MET_STEP_H != 1 else ''),
+          flush=True)
+    ds = xr.open_dataset(fn)
+    return _StridedArchive(ds, CESM_MET_STEP_H) if CESM_MET_STEP_H != 1 else ds
+
+
+class _StridedVar:
+    """A time-dependent variable of a STEP-hourly file, read by the HOUR:
+    .isel(time=h, ...) returns record h/STEP and refuses an h off the grid or
+    a time slice. Nothing else is served (a whole-axis read would be on the
+    record axis, not the hour axis)."""
+
+    def __init__(self, da, step, name):
+        self._da, self._step, self._name = da, step, name
+
+    def isel(self, time=None, **kw):
+        if time is None or not isinstance(time, (int, np.integer)):
+            raise SystemExit(f"CESM_MET_STEP_H={self._step}: {self._name} was read with "
+                             f"time={time!r}; only single hours on the {self._step}-h grid are served")
+        if time % self._step:
+            raise SystemExit(f"CESM_MET_STEP_H={self._step}: {self._name} was read at hour "
+                             f"{int(time)}, off the {self._step}-h grid (the run needs hourly data)")
+        return self._da.isel(time=int(time) // self._step, **kw)
+
+
+class _StridedArchive:
+    """An archive file of 6-hourly records presented on the HOURLY axis the
+    rest of the code indexes (CESM_MET_STEP_H). Time-independent variables
+    (lat, lon, hyam, P0, ...) pass through; time-dependent ones are
+    _StridedVar; 'time' is the hourly axis with the off-grid hours None, so a
+    solar-geometry call at one of them fails instead of using the wrong time."""
+
+    def __init__(self, ds, step):
+        self._ds, self._step = ds, step
+        t = ds['time'].values
+        self._n = (t.size - 1) * step + 1
+        hourly = np.full(self._n, None, dtype=object)
+        hourly[::step] = list(t)
+        self._time = xr.DataArray(hourly, dims=('time',))
+        self.sizes = {**dict(ds.sizes), 'time': self._n}
+        self.encoding = dict(ds.encoding, cesm_met_step_h=step)
+
+    def __getitem__(self, k):
+        if k == 'time':
+            return self._time
+        da = self._ds[k]
+        return _StridedVar(da, self._step, k) if 'time' in da.dims else da
+
+    def close(self):
+        self._ds.close()
 
 
 _BC_INSTALLED = False
@@ -1967,7 +2039,8 @@ def install_bc_source():
 
         def open_var(var):
             return _archive_open(var) if var in _MET_VARS else _clim.open_var(var)
-        print(f"=== MET_SRC=cesm + BC_SRC=clim: U/V/OMEGA/T hourly from the CESM h1 archive; "
+        print(f"=== MET_SRC=cesm + BC_SRC=clim: U/V/OMEGA/T "
+              f"{'hourly' if CESM_MET_STEP_H == 1 else '6-hourly (hour_6, step ends only)'} from the CESM h1 archive; "
               f"everything else from the {_clim.describe()} ===", flush=True)
     else:
         print("=== opening CESM h1 datasets ===", flush=True)
@@ -2797,6 +2870,9 @@ def main():
     _gas = ('CESM-forced (Dirichlet)'
             if _bc_gas0 != 'flux'
             else 'FLUX (open faces, NOT pinned to CESM)')
+    print(f"  CESM archive cadence: CESM_MET_STEP_H={CESM_MET_STEP_H} (hour_{CESM_MET_STEP_H}/"
+          + (", read at the 6-h step ends only; off-grid hours refused)" if CESM_MET_STEP_H != 1 else ")"),
+          flush=True)
     print(f"  STEP_HOURS={STEP_HOURS}h (advect+coag per step); "
           f"vertical BC at {np.round(PLEV_PA[:N_BC_TOP]/100, 1)} / "
           f"{np.round(PLEV_PA[-N_BC_BOT:]/100, 1)} hPa: "

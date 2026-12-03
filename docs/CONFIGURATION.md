@@ -408,6 +408,7 @@ radiation.)
 | `--cesm-dir` | `CESM_DIR` | — | — | root of the CESM h1 tseries archive |
 | `--cesm-prefix` | `CESM_PREFIX` | — | — | CESM case-name prefix of the h1 files |
 | `--cesm-suf` | `CESM_SUF` | — | — | date-range suffix of the h1 files |
+| `--cesm-met-step-h` | `CESM_MET_STEP_H` | — | `6` / — | cadence of the CESM archive files read: 1 (default) = `hour_1`; 6 = `hour_6`, the 6-hourly records of the same h1 stream, served by the hour (refuses any read off the 6-h grid; needs `MET_SRC=cesm`, `BC_SRC=clim`, `ADV_SL_HOURLY=0`, `STEP_HOURS` and `H0` multiples of 6) |
 | `--tomas-jax-path` | `TOMAS_JAX_PATH` | — | — | tomas-jax checkout (default models/tomas-jax) |
 | `--rrtmgp-path` | `RRTMGP_PATH` | — | — | jax-rrtmgp checkout (default models/jax-rrtmgp) |
 | `--jcm-strat-path` | `JCM_STRAT_PATH` | — | — (`jcm_online_numerical`: its `jcm-strat` slot) | jcm-strat checkout, recursively initialised (jcm_strat + external/jax-gcm's jcm), that the MET_SRC=jcm_online server imports (default models/jcm-strat) |
