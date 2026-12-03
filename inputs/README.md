@@ -78,8 +78,11 @@ this repo. On this machine it lives at:
 `src/coupling.py` expects CESM's own tseries convention, one file per variable:
 
 ```
-$CESM_DIR/hour_1/$CESM_PREFIX.h1.<VAR>$CESM_SUF
+$CESM_DIR/hour_1/$CESM_PREFIX.h1.<VAR>$CESM_SUF      # CESM_MET_STEP_H=1 (default)
+$CESM_DIR/hour_6/$CESM_PREFIX.h1.<VAR>$CESM_SUF      # CESM_MET_STEP_H=6
 ```
+
+`hour_6` holds the 6-hourly records of the same h1 stream (identical to the `hour_1` records at hours 0, 6, 12, ...). With `CESM_MET_STEP_H=6` the run reads it by the hour and refuses any hour off the 6-h grid, so it needs `MET_SRC=cesm`, `BC_SRC=clim`, `ADV_SL_HOURLY=0`, and `STEP_HOURS` and `H0` multiples of 6 (`cesm_numerical` meets all of these). On this machine `hour_1` holds only 1996–1997 since 2026-12-02 (the full-range file names are symlinks to the trimmed files); `hour_6` covers 1996–2014, so a run past 1997 needs `CESM_MET_STEP_H=6`.
 
 Point a clone elsewhere at its own archive with three environment variables
 (defaults are the FWHIST run above):

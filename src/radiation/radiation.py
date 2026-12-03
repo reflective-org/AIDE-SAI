@@ -1705,6 +1705,13 @@ class RadiationDriver:
         # clear-sky fields alike). Added ONLY when it is not the original
         # 'instant', so the hash -- and every existing cache directory -- of an
         # instant run is unchanged; a window run gets its own directory per width.
+        # CESM_MET_STEP_H (2026-12-03): hour_6 files have the same basename as
+        # hour_1's, so the cadence is keyed -- only when it is not 1, keeping
+        # every hourly key (and cache directory) unchanged. Deliberately
+        # conservative: the records are identical at the step ends, but a
+        # 6-hourly run builds its own cache rather than trust another archive's.
+        if self.dT.encoding.get('cesm_met_step_h', 1) != 1:
+            key['archive_step_h'] = int(self.dT.encoding['cesm_met_step_h'])
         if self.solar_mode != 'instant':
             key['solar'] = dict(mode=self.solar_mode, window_h=self.solar_window_h)
             if self.solar_mode == 'window_blend':      # only here, so the other modes' keys are unchanged

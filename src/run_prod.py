@@ -260,6 +260,7 @@ KNOBS = [
  ("path", "--cesm-dir",    "CESM_DIR",     None,   "PATH", "root of the CESM h1 tseries archive"),
  ("path", "--cesm-prefix", "CESM_PREFIX",  None,   "STR",  "CESM case-name prefix of the h1 files"),
  ("path", "--cesm-suf",    "CESM_SUF",     None,   "STR",  "date-range suffix of the h1 files"),
+ ("path", "--cesm-met-step-h", "CESM_MET_STEP_H", None, "1|6", "cadence of the CESM archive files read: 1 (default) = hour_1; 6 = hour_6, the 6-hourly records of the same h1 stream, served by the hour (refuses any read off the 6-h grid; needs MET_SRC=cesm, BC_SRC=clim, ADV_SL_HOURLY=0, STEP_HOURS and H0 multiples of 6)"),
  ("path", "--tomas-jax-path", "TOMAS_JAX_PATH", None, "PATH", "tomas-jax checkout (default models/tomas-jax)"),
  ("path", "--rrtmgp-path", "RRTMGP_PATH",  None,   "PATH", "jax-rrtmgp checkout (default models/jax-rrtmgp)"),
  ("path", "--jcm-strat-path", "JCM_STRAT_PATH", None, "PATH", "jcm-strat checkout, recursively initialised (jcm_strat + external/jax-gcm's jcm), that the MET_SRC=jcm_online server imports (default models/jcm-strat)"),
